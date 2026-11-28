@@ -973,6 +973,40 @@ def get_team_workouts(
         for workout in workouts
     ]
 
+@app.get("/my-team-workouts")
+def get_my_team_workouts(
+    db=Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    workouts = db.query(
+        models.TeamWorkout,
+        models.Team.name
+    ).join(
+        models.TeamMember,
+        models.TeamMember.team_id == models.TeamWorkout.team_id
+    ).join(
+        models.Team,
+        models.Team.id == models.TeamWorkout.team_id
+    ).filter(
+        models.TeamMember.user_id == current_user.id
+    ).order_by(
+        models.TeamWorkout.scheduled_date
+    ).all()
+
+    return [
+        {
+            "id": workout.id,
+            "exercise": workout.exercise,
+            "sets": workout.sets,
+            "reps": workout.reps,
+            "target_weight": workout.target_weight,
+            "scheduled_date": workout.scheduled_date,
+            "notes": workout.notes,
+            "team_name": team_name
+        }
+        for workout, team_name in workouts
+    ]
+
 @app.post("/team-workouts/{team_workout_id}/complete")
 def complete_team_workout(
     team_workout_id: int,

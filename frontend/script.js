@@ -156,6 +156,8 @@ async function loadDashboard() {
 
         loadWeeklyGoal();
 
+        loadTeamWorkouts();
+
     } catch (error) {
 
         console.error(error);
@@ -164,6 +166,140 @@ async function loadDashboard() {
             "workout-list"
         ).innerHTML =
             "<p>Unable to load workouts.</p>";
+    }
+}
+
+// =========================
+// LOAD TEAM WORKOUTS
+// =========================
+
+async function loadTeamWorkouts() {
+
+    console.log("loadTeamWorkouts is running");
+
+    try {
+
+        const token = localStorage.getItem("token");
+
+        const response = await fetch(
+            `${API_URL}/my-team-workouts`,
+            {
+                headers: {
+                    "Authorization": `Bearer ${token}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Unable to load team workouts.");
+        }
+
+        const workouts = await response.json();
+
+        window.teamWorkouts = workouts;
+
+        const container = document.getElementById(
+            "team-workouts-list"
+        );
+
+        container.innerHTML = "";
+
+        if (workouts.length === 0) {
+            container.innerHTML =
+                "<p>No team workouts assigned yet.</p>";
+            return;
+        }
+
+        workouts.forEach(workout => {
+
+            const workoutCard = document.createElement("div");
+
+            workoutCard.innerHTML = `
+                <h3>${workout.exercise}</h3>
+
+                <p>Team: ${workout.team_name}</p>
+
+                <p>Target: ${workout.sets} sets x ${workout.reps} reps</p>
+
+                <p>Scheduled Date: ${workout.scheduled_date}</p>
+
+                <p>Target Weight: ${workout.target_weight ?? "Not specified"} lbs</p>
+
+                <p>${workout.notes ?? ""}</p>
+
+                <h4>Complete Workout</h4>
+
+                <label>Actual Sets:</label>
+                <input type="number" id="actual-sets-${workout.id}" min="1" value="${workout.sets}">
+
+                <label>Actual Reps:</label>
+                <input type="number" id="actual-reps-${workout.id}" min="1" value="${workout.reps}">
+
+                <label>Actual Weight:</label>
+                <input type="number" id="actual-weight-${workout.id}" min="0" placeholder="Weight lifted">
+
+                <button id="complete-workout-${workout.id}">
+                    Mark Complete
+                </button>
+            `;
+
+            const completeButton = workoutCard.querySelector(
+                `#complete-workout-${workout.id}`
+            );
+
+            completeButton.addEventListener("click", async () => {
+
+                const completedSets = Number(
+                    document.getElementById(`actual-sets-${workout.id}`).value
+                );
+
+                const completedReps = Number(
+                    document.getElementById(`actual-reps-${workout.id}`).value
+                );
+
+                const actualWeight = Number(
+                    document.getElementById(`actual-weight-${workout.id}`).value
+                );
+
+                const response = await fetch(
+                    `${API_URL}/team-workouts/${workout.id}/complete`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Authorization": `Bearer ${token}`
+                        },
+                        body: JSON.stringify({
+                            completed_sets: completedSets,
+                            completed_reps: completedReps,
+                            actual_weight: actualWeight
+                        })
+                    }
+                );
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    alert(error.detail || "Unable to complete workout.");
+                    return;
+                }
+
+                alert("Workout completed successfully!");
+
+                loadTeamWorkouts();
+            });
+
+            container.appendChild(workoutCard);
+
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        document.getElementById(
+            "team-workouts-list"
+        ).innerHTML =
+            "<p>Unable to load team workouts.</p>";
     }
 }
 
@@ -387,25 +523,44 @@ function displayCalendarWorkouts(workouts) {
     const calendarWorkouts =
         document.getElementById("calendar-workouts");
 
+    const teamWorkouts =
+        window.teamWorkouts || [];
+
     if (!calendarDate) {
         calendarWorkouts.innerHTML =
             "<p>Select a date to view workouts.</p>";
         return;
     }
 
+    // Personal workouts for selected date
     const selectedWorkouts =
         workouts.filter(
             workout => workout.workout_date === calendarDate
         );
 
-    if (selectedWorkouts.length === 0) {
+    // Coach-assigned workouts for selected date
+    const selectedTeamWorkouts =
+        teamWorkouts.filter(
+            workout => workout.scheduled_date === calendarDate
+        );
+
+    if (
+        selectedWorkouts.length === 0 &&
+        selectedTeamWorkouts.length === 0
+    ) {
         calendarWorkouts.innerHTML =
-            "<p>No workouts recorded for this date.</p>";
+            "<p>No workouts scheduled for this date.</p>";
         return;
     }
 
-    calendarWorkouts.innerHTML =
-        selectedWorkouts.map(workout => `
+    let html = "";
+
+    // Display personal workouts
+    if (selectedWorkouts.length > 0) {
+
+        html += "<h3>My Workouts</h3>";
+
+        html += selectedWorkouts.map(workout => `
             <div class="workout-item">
                 <strong>${workout.exercise}</strong>
                 <p>
@@ -416,6 +571,28 @@ function displayCalendarWorkouts(workouts) {
                 <p>Volume: ${workout.volume} lbs</p>
             </div>
         `).join("");
+    }
+
+    // Display coach-assigned workouts
+    if (selectedTeamWorkouts.length > 0) {
+
+        html += "<h3>Coach-Assigned Workouts</h3>";
+
+        html += selectedTeamWorkouts.map(workout => `
+            <div class="workout-item">
+                <strong>${workout.exercise}</strong>
+                <p>Team: ${workout.team_name}</p>
+                <p>
+                    Target: ${workout.sets} sets ×
+                    ${workout.reps} reps
+                </p>
+                <p>Target Weight: ${workout.target_weight ?? "Not specified"} lbs</p>
+                <p>${workout.notes ?? ""}</p>
+            </div>
+        `).join("");
+    }
+
+    calendarWorkouts.innerHTML = html;
 }
 
 
