@@ -589,3 +589,40 @@ button:hover {
 .workout-item button:hover {
     background: #1d4ed8;
 }
+
+/* Athlete Dashboard Mobile Layout */
+@media (max-width: 768px) {
+
+    .stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .card {
+        padding: 18px;
+    }
+
+    .card p {
+        font-size: 24px;
+    }
+
+    .weekly-goals,
+    .progress-section,
+    .calendar-section,
+    .workouts,
+    .ai-section,
+    #coach-dashboard {
+        padding: 18px;
+        margin-top: 15px;
+        margin-bottom: 15px;
+    }
+
+    .workout-item input {
+        width: 100%;
+        max-width: none;
+    }
+
+    .workout-item button {
+        width: 100%;
+    }
+}
