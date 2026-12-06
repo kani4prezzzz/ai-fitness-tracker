@@ -85,6 +85,8 @@ async function login() {
         loginMessage.textContent =
              `Login successful! Role: ${user.role}`;
 
+        document.querySelector(".login-section").style.display = "none";
+
         if (user.role === "coach") {
 
             dashboard.style.display = "none";
@@ -213,6 +215,7 @@ async function loadTeamWorkouts() {
         workouts.forEach(workout => {
 
             const workoutCard = document.createElement("div");
+            workoutCard.className = "workout-item";
 
             workoutCard.innerHTML = `
                 <h3>${workout.exercise}</h3>
@@ -1266,6 +1269,7 @@ async function loadCoachDashboard() {
     teams.forEach(team => {
 
         const teamCard = document.createElement("div");
+        teamCard.className = "team-card";
 
         teamCard.innerHTML = `
             <h4>${team.name}</h4>
@@ -1425,6 +1429,8 @@ console.log("Date after defaulting:", dateInput.value);
     for (const workout of workouts) {
 
         const workoutCard = document.createElement("div");
+
+        workoutCard.className = "workout-item";
 
         workoutCard.innerHTML = `
             <h4>${workout.exercise}</h4>
