@@ -655,6 +655,16 @@ def real_ai_recommendation(
         models.Workout.created_at.desc()
     ).limit(10).all()
 
+    exercise_history = {}
+
+    for workout in workouts:
+        exercise_history.setdefault(workout.exercise, []).append({
+            "date": str(workout.workout_date),
+            "sets": workout.sets,
+            "reps": workout.reps,
+            "weight": workout.weight
+        })
+
     if not workouts:
         return {
             "recommendation": "Not enough workout data yet."
@@ -677,6 +687,19 @@ def real_ai_recommendation(
 
     workout_text = "\n".join(workout_lines)
 
+    progression_text = ""
+
+    for exercise, history in exercise_history.items():
+        progression_text += f"\n{exercise} progression:\n"
+
+        for workout in reversed(history):
+            progression_text += (
+                f"- {workout['date']}: "
+                f"{workout['sets']} sets x "
+                f"{workout['reps']} reps @ "
+                f"{workout['weight']} lbs\n"
+            )
+
     prompt = f"""
 You are an AI fitness coach.
 
@@ -684,6 +707,9 @@ Analyze this athlete's recent workout data.
 
 Recent workouts:
 {workout_text}
+
+Exercise progression:
+{progression_text}
 
 Total workouts: {len(workouts)}
 Total training volume: {total_volume} lbs
