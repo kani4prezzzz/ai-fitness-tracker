@@ -1,15 +1,18 @@
 # AI Fitness Tracker
 
-A full-stack fitness tracking application built to help users record workouts, monitor training progress, and receive AI-powered workout recommendations.
+A full-stack fitness tracking application built to help athletes record workouts, monitor training progress, and receive AI-powered workout recommendations. The application also allows coaches to create teams, assign workouts, and monitor athlete completion.
 
 ## Features
 
-- **Workout Management:** Add, edit, and delete workout entries.
+- **Workout Management:** Add, edit, and delete personal workout entries.
 - **Workout History:** View past workouts, exercises, and training dates.
 - **Progress Analytics:** Track workout counts, sets, reps, and training volume.
 - **Progress Charts:** Visualize performance by exercise over time.
-- **Workout Calendar:** View training activity by date.
-- **Weekly Workout Goals:** Set a personalized goal of 1–7 workout days per week and track progress with a visual progress bar. Multiple exercises logged on the same day count as one workout day.
+- **Workout Calendar:** View personal and coach-assigned workouts by date.
+- **Weekly Workout Goals:** Set a goal of 1–7 workout days per week and track progress. Multiple exercises logged on the same day count as one workout day.
+- **Team Management:** Coaches can create teams, invite athletes, and view team members.
+- **Coach-Assigned Workouts:** Coaches can assign workouts with target sets, reps, weights, dates, and notes.
+- **Athlete Workout Tracking:** Athletes can view assigned workouts, record completed workouts, and submit actual performance.
 - **AI Workout Recommendations:** Get workout insights and training suggestions.
 
 ## Technologies Used
@@ -19,17 +22,21 @@ A full-stack fitness tracking application built to help users record workouts, m
 - **Frontend:** HTML, CSS, JavaScript
 - **Data Visualization:** Chart.js
 - **AI Integration:** OpenAI API
+- **Testing:** Pytest
+- **Version Control:** Git and GitHub
 
 ## What I Learned
 
-- Building API endpoints with FastAPI
-- Connecting a Python application to PostgreSQL
-- Implementing create, read, update, and delete (CRUD) operations
-- Creating interactive charts and workout analytics
-- Implementing personalized weekly goals and progress tracking
-- Integrating AI-powered recommendations
-- Writing automated tests for API functionality and data isolation
-- Managing project files and version control with Git and GitHub
+- Building API endpoints with FastAPI.
+- Connecting a Python application to PostgreSQL.
+- Implementing create, read, update, and delete (CRUD) operations.
+- Designing and working with relational database models.
+- Implementing authentication and role-based permissions.
+- Building interactive dashboards and charts with JavaScript.
+- Developing coach and athlete workflows.
+- Integrating AI-powered recommendations.
+- Writing automated tests for API functionality.
+- Managing project files and version control with Git and GitHub.
 
 ## Running the Project Locally
 
@@ -37,7 +44,7 @@ A full-stack fitness tracking application built to help users record workouts, m
 
 - Python 3.13 or a compatible Python version
 - PostgreSQL
-- An OpenAI API key for AI-powered features
+- An OpenAI API key for live AI-powered features
 
 ### Setup
 
@@ -67,9 +74,11 @@ A full-stack fitness tracking application built to help users record workouts, m
    cp .env.example .env
    ```
 
-   Open `.env` and replace the placeholder values with your own `OPENAI_API_KEY` and a long, randomly generated `SECRET_KEY`. Never commit your actual `.env` file or share your secrets.
+   Open `.env` and replace the placeholder values with your own configuration, including your `OPENAI_API_KEY` and a long, randomly generated `SECRET_KEY`.
 
-5. Create a PostgreSQL database named `fitness_tracker` and configure the database connection in `database.py` if your local PostgreSQL username or setup differs.
+   Never commit your actual `.env` file or share your secrets.
+
+5. Create a PostgreSQL database named `fitness_tracker` and configure the database connection in `database.py` if your local PostgreSQL setup differs.
 
 6. Start the application:
 
@@ -79,9 +88,11 @@ A full-stack fitness tracking application built to help users record workouts, m
 
 7. Open the dashboard in your browser:
 
-   [http://127.0.0.1:8000/frontend/index.html](http://127.0.0.1:8000/frontend/index.html)
+   http://127.0.0.1:8000/frontend/index.html
 
-   API documentation is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+   API documentation is available at:
+
+   http://127.0.0.1:8000/docs
 
 ## Running Tests
 
@@ -91,7 +102,7 @@ Run the automated test suite with:
 python -m pytest -v
 ```
 
-All 14 automated tests currently pass. The tests cover authentication, input validation, workout data isolation, weekly goal updates, invalid goal values, unique workout-day counting, and user-specific weekly progress.
+The project currently has **19 passing automated tests** covering authentication and input validation.
 
 ## Security
 
@@ -105,4 +116,4 @@ Kani Smith
 
 ## Dashboard Preview
 
-![AI Fitness Tracker Dashboard](fitness-dashboard.png)
+![AI Fitness Tracker Dashboard](./fitness-dashboard.png)
