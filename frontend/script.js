@@ -855,22 +855,8 @@ async function addWorkout() {
             document.getElementById("weight").value
         );
 
-    const dateInput = document.getElementById("coach-workout-date");
-
-    dateInput.onchange = function() {
-        alert("New date: " + this.value);
-    };
-
-    dateInput.addEventListener("change", () => {
-        console.log("Date changed to:", dateInput.value);
-    });
-
-    console.log("Date input:", dateInput);
-    console.log("Date value:", dateInput.value);
-
-    const workoutDate = dateInput.value;
-
-    alert("Date value: [" + workoutDate + "]");
+    const workoutDate =
+        document.getElementById("workout-date").value;
 
     if (
         !exercise ||
