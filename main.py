@@ -1230,6 +1230,177 @@ def get_workout_completions(
         "athletes": results
     }
 
+@app.get("/teams/{team_id}/strength-progress")
+def get_team_strength_progress(
+    team_id: int,
+    db=Depends(get_db),
+    current_user=Depends(require_coach)
+):
+    team = db.query(models.Team).filter(
+        models.Team.id == team_id,
+        models.Team.coach_id == current_user.id
+    ).first()
+
+    if team is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Team not found"
+        )
+
+    athletes = db.query(models.User).join(
+        models.TeamMember,
+        models.TeamMember.user_id == models.User.id
+    ).filter(
+        models.TeamMember.team_id == team_id
+    ).all()
+
+    workouts = db.query(models.TeamWorkout).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    completions = db.query(models.WorkoutCompletion).join(
+        models.TeamWorkout,
+        models.WorkoutCompletion.team_workout_id == models.TeamWorkout.id
+    ).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    total_assigned = len(workouts) * len(athletes)
+    completed_count = len(completions)
+
+    completion_rate = (
+        completed_count / total_assigned * 100
+        if total_assigned > 0
+        else 0
+    )
+
+    exercise_frequency = {}
+
+    for completion in completions:
+
+        workout = next(
+            (
+                workout for workout in workouts
+                if workout.id == completion.team_workout_id
+            ),
+            None
+        )
+
+        if workout:
+            exercise = workout.exercise
+
+            exercise_frequency[exercise] = (
+                exercise_frequency.get(exercise, 0) + 1
+            )
+
+    most_completed_exercises = [
+        {
+            "exercise": exercise,
+            "completed_count": count
+        }
+        for exercise, count in sorted(
+            exercise_frequency.items(),
+            key=lambda item: item[1],
+            reverse=True
+        )
+    ]
+
+    athlete_progress = []
+
+    for athlete in athletes:
+
+        athlete_completed = sum(
+            1 for completion in completions
+            if completion.user_id == athlete.id
+        )
+
+        athlete_progress.append({
+            "athlete": athlete.username,
+            "completed": athlete_completed,
+            "assigned": len(workouts)
+        })
+
+    return {
+        "team_name": team.name,
+        "total_assigned": total_assigned,
+        "completed_count": completed_count,
+        "completion_rate": round(completion_rate, 1),
+        "athlete_progress": athlete_progress,
+        "most_completed_exercises": most_completed_exercises
+    }
+
+@app.get("/teams/{team_id}/strength-history")
+def get_team_strength_history(
+    team_id: int,
+    db=Depends(get_db),
+    current_user=Depends(require_coach)
+):
+    team = db.query(models.Team).filter(
+        models.Team.id == team_id,
+        models.Team.coach_id == current_user.id
+    ).first()
+
+    if team is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Team not found"
+        )
+
+    athletes = db.query(models.User).join(
+        models.TeamMember,
+        models.TeamMember.user_id == models.User.id
+    ).filter(
+        models.TeamMember.team_id == team_id
+    ).all()
+
+    workouts = db.query(models.TeamWorkout).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    completions = db.query(models.WorkoutCompletion).join(
+        models.TeamWorkout,
+        models.WorkoutCompletion.team_workout_id == models.TeamWorkout.id
+    ).filter(
+        models.TeamWorkout.team_id == team_id,
+        models.WorkoutCompletion.actual_weight.isnot(None)
+    ).order_by(
+        models.WorkoutCompletion.completed_at.asc()
+    ).all()
+
+    strength_history = []
+
+    for completion in completions:
+
+        workout = next(
+            (
+                workout for workout in workouts
+                if workout.id == completion.team_workout_id
+            ),
+            None
+        )
+
+        athlete = next(
+            (
+                athlete for athlete in athletes
+                if athlete.id == completion.user_id
+            ),
+            None
+        )
+
+        if workout and athlete:
+            strength_history.append({
+                "athlete": athlete.username,
+                "exercise": workout.exercise,
+                "weight": completion.actual_weight,
+                "date": completion.completed_at.isoformat()
+            })
+
+    return {
+        "team_name": team.name,
+        "strength_history": strength_history
+    }
+
+
 @app.delete("/team-workouts/{team_workout_id}")
 def delete_team_workout(
     team_workout_id: int,

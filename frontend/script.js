@@ -5,6 +5,8 @@ const loginMessage = document.getElementById("login-message");
 const dashboard = document.getElementById("dashboard");
 const coachDashboard = document.getElementById("coach-dashboard");
 
+let strengthProgressionChart = null;
+
 loginButton.addEventListener("click", login);
 
 
@@ -1558,4 +1560,239 @@ workoutCard.appendChild(deleteButton);
 
         workoutCard.appendChild(status);
     }
+
+    await loadTeamStrengthProgress(teamId);
+}
+
+async function loadTeamStrengthProgress(teamId) {
+
+    const token = localStorage.getItem("token");
+
+    const response = await fetch(
+        `${API_URL}/teams/${teamId}/strength-progress`,
+        {
+            headers: {
+                "Authorization": `Bearer ${token}`
+            }
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error("Unable to load team strength progress.");
+    }
+
+    const data = await response.json();
+
+    const progressSection =
+        document.getElementById("team-strength-progress");
+
+    const statsContainer =
+        document.getElementById("strength-stats");
+
+    progressSection.style.display = "block";
+
+    statsContainer.innerHTML = `
+        <div class="strength-stats-grid">
+
+            <div class="strength-stat-card">
+                <h4>Total Assigned</h4>
+                <p>${data.total_assigned}</p>
+            </div>
+
+            <div class="strength-stat-card">
+                <h4>Workouts Completed</h4>
+                <p>${data.completed_count}</p>
+            </div>
+
+            <div class="strength-stat-card">
+                <h4>Completion Rate</h4>
+                <p>${data.completion_rate}%</p>
+            </div>
+
+    </div>
+
+    <div class="athlete-progress-card">
+        <h4>Athlete Progress</h4>
+        <div id="athlete-progress-list"></div>
+    </div>
+
+    <div class="exercise-frequency-card">
+        <h4>Most Frequently Completed Exercises</h4>
+        <div id="exercise-frequency-list"></div>
+    </div>
+
+    <div class="strength-progression-card">
+
+        <h4>Strength Progression Over Time</h4>
+
+        <label for="strength-athlete-select">
+            Select Athlete
+        </label>
+
+        <select id="strength-athlete-select">
+            <option value="">Select an athlete</option>
+        </select>
+
+        <label for="strength-exercise-select">
+            Select Exercise
+        </label>
+
+        <select id="strength-exercise-select">
+            <option value="">Select an exercise</option>
+        </select>
+
+        <canvas id="strength-progression-chart"></canvas>
+
+    </div>
+
+`;
+
+    const athleteProgressList =
+        document.getElementById("athlete-progress-list");
+
+    data.athlete_progress.forEach(athlete => {
+
+        const athleteInfo = document.createElement("p");
+
+        athleteInfo.textContent =
+            `${athlete.athlete}: ${athlete.completed} / ${athlete.assigned} workouts completed`;
+
+    athleteProgressList.appendChild(athleteInfo);
+
+    });
+
+    const exerciseFrequencyList =
+        document.getElementById("exercise-frequency-list");
+
+    data.most_completed_exercises.forEach(exercise => {
+
+        const exerciseInfo = document.createElement("p");
+
+        exerciseInfo.textContent =
+            `${exercise.exercise}: ${exercise.completed_count} completions`;
+
+        exerciseFrequencyList.appendChild(exerciseInfo);
+
+    });
+
+    // Load strength history
+    const historyResponse = await fetch(
+        `${API_URL}/teams/${teamId}/strength-history`,
+        {
+            headers: {
+                "Authorization": `Bearer ${token}`
+            }
+        }
+    );
+
+    if (!historyResponse.ok) {
+        throw new Error("Unable to load strength history.");
+    }
+
+    const historyData = await historyResponse.json();
+
+    console.log("Strength history:", historyData);
+
+        const athleteSelect =
+        document.getElementById("strength-athlete-select");
+
+    const exerciseSelect =
+        document.getElementById("strength-exercise-select");
+
+    const athletes = [
+        ...new Set(
+            historyData.strength_history.map(item => item.athlete)
+        )
+    ];
+
+    const exercises = [
+        ...new Set(
+            historyData.strength_history.map(item => item.exercise)
+        )
+    ];
+
+    athletes.forEach(athlete => {
+        const option = document.createElement("option");
+        option.value = athlete;
+        option.textContent = athlete;
+        athleteSelect.appendChild(option);
+    });
+
+    exercises.forEach(exercise => {
+        const option = document.createElement("option");
+        option.value = exercise;
+        option.textContent = exercise;
+        exerciseSelect.appendChild(option);
+    });
+
+        function updateStrengthChart() {
+
+            const selectedAthlete = athleteSelect.value;
+            const selectedExercise = exerciseSelect.value;
+
+            const filteredHistory = historyData.strength_history.filter(
+                item =>
+                    item.athlete === selectedAthlete &&
+                    item.exercise === selectedExercise
+            );
+
+            const chartLabels = filteredHistory.map(item =>
+                new Date(item.date).toLocaleDateString()
+            );
+
+            const chartWeights = filteredHistory.map(item => item.weight);
+
+            const chartCanvas =
+                document.getElementById("strength-progression-chart");
+
+            if (strengthProgressionChart) {
+                strengthProgressionChart.destroy();
+            }
+
+            strengthProgressionChart = new Chart(chartCanvas, {
+                type: "line",
+
+                data: {
+                    labels: chartLabels,
+
+                    datasets: [{
+                        label: `${selectedExercise} Weight (lbs)`,
+                        data: chartWeights,
+                        borderWidth: 3,
+                        tension: 0.3
+                    }]
+                },
+
+                options: {
+                    responsive: true,
+
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: "Weight (lbs)"
+                            }
+                        },
+
+                        x: {
+                            title: {
+                                display: true,
+                                text: "Date"
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        athleteSelect.addEventListener("change", updateStrengthChart);
+        exerciseSelect.addEventListener("change", updateStrengthChart);
+
+        if (athletes.length > 0 && exercises.length > 0) {
+            athleteSelect.value = athletes[0];
+            exerciseSelect.value = exercises[0];
+
+            updateStrengthChart();
+        }
 }
