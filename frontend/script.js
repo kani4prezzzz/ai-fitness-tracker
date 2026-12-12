@@ -1469,7 +1469,7 @@ console.log("Date after defaulting:", dateInput.value);
             <h4>${workout.exercise}</h4>
             <p>Target: ${workout.sets} sets x ${workout.reps} reps</p>
             <p>Scheduled Date: ${workout.scheduled_date}</p>
-            <p>Loading completion status...</p>
+            <p class="completion-loading">Loading completion status...</p>
         `;
 
         detailsContainer.appendChild(workoutCard);
@@ -1553,6 +1553,8 @@ workoutCard.appendChild(deleteButton);
             status.appendChild(athleteInfo);
 
         });
+
+        workoutCard.querySelector(".completion-loading").remove();
 
         workoutCard.appendChild(status);
     }
