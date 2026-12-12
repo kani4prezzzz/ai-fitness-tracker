@@ -633,15 +633,99 @@ def mock_ai_recommendation(
     total_volume = sum(
         workout.sets * workout.reps * workout.weight
         for workout in workouts
+        if workout.weight > 0
     )
 
+    bodyweight_reps = sum(
+        workout.sets * workout.reps
+        for workout in workouts
+        if workout.weight == 0
+    )
+
+    exercise_history = {}
+
+    for workout in workouts:
+        exercise_history.setdefault(
+            workout.exercise, []
+        ).append(workout)
+
+    progression = {}
+
+    for exercise, history in exercise_history.items():
+
+        if len(history) >= 2:
+
+            newest = history[0]
+            previous = history[1]
+
+            newest_performance = newest.sets * newest.reps
+            previous_performance = previous.sets * previous.reps
+
+            if newest_performance > previous_performance:
+                progression[exercise] = "increasing"
+
+            elif newest_performance < previous_performance:
+                progression[exercise] = "decreasing"
+
+            else:
+                progression[exercise] = "maintaining"
+
+    increasing_exercises = [
+        exercise
+        for exercise, status in progression.items()
+        if status == "increasing"
+    ]
+
+    if increasing_exercises:
+        positive_observation = (
+            f"Your performance is improving on "
+            f"{', '.join(increasing_exercises)}. "
+            "Keep up the progress!"
+        )
+
+    else:
+        positive_observation = (
+            "You're maintaining consistency in your "
+            "recent training. Keep building!"
+        )
+
+    decreasing_exercises = [
+        exercise
+        for exercise, status in progression.items()
+        if status == "decreasing"
+    ]
+
+    if decreasing_exercises:
+        recommendation = (
+            f"Review your recent performance on "
+            f"{', '.join(decreasing_exercises)}. "
+            "Focus on proper form and gradual progression."
+        )
+
+    elif increasing_exercises:
+        recommendation = (
+            "You're making progress. Continue gradually "
+            "increasing your reps or resistance while "
+            "maintaining proper form."
+        )
+
+    else:
+        recommendation = (
+            "Continue building consistency and "
+            "track your progress across exercises."
+        )
+
     return {
-    "analysis": "Your recent training shows consistent strength work.",
-    "positive_observation": "You are completing structured sets with substantial training volume.",
-    "recommendation": "Continue progressing gradually while maintaining good form and recovery.",
+    "analysis": (
+        f"You completed {len(workouts)} recent workouts. "
+        f"Weighted training volume: {total_volume:,.0f} lbs. "
+        f"Bodyweight exercise reps: {bodyweight_reps:,}."
+    ),
+    "positive_observation": positive_observation,
+    "recommendation": recommendation,
     "workout_count": len(workouts),
-    "total_volume": total_volume
-    
+    "total_volume": total_volume,
+    "bodyweight_reps": bodyweight_reps
     }
 
 @app.get("/ai/recommendation/real")

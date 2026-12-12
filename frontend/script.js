@@ -1148,41 +1148,74 @@ function updateProgressChart(workouts) {
                 workout =>
                     workout.exercise ===
                     selectedExercise
+            ).sort(
+                (a, b) =>
+                    new Date(a.workout_date) -
+                    new Date(b.workout_date)
             );
 
-        const labels =
-            selectedWorkouts.map(
-                (workout, index) =>
-                    `Workout ${index + 1}`
-            );
+        
+        const labels = selectedWorkouts.map(
+            (workout, index) => `Workout ${index + 1}`
+        );
 
-        const volumes =
-            selectedWorkouts.map(
-                workout => workout.volume
-            );
+        const isBodyweight = selectedWorkouts.every(
+            workout => workout.weight === 0
+        );
+
+        const progressValues = selectedWorkouts.map(
+            workout => isBodyweight
+                ? workout.sets * workout.reps
+                : workout.volume
+        );
+
+        const metricLabel = isBodyweight
+            ? "Total Reps"
+            : "Training Volume (lbs)";
 
         if (progressChart) {
             progressChart.destroy();
         }
 
         progressChart = new Chart(chart, {
-
-            type: "line",
+            type: "bar",
 
             data: {
                 labels: labels,
 
-                datasets: [{
-                    label:
-                        `${selectedExercise} Volume (lbs)`,
+            datasets: [{
+                label: `${selectedExercise} ${metricLabel}`,
+                data: progressValues,
+                borderWidth: 1
+            }]
+        },
 
-                    data: volumes,
+plugins: [{
+    id: "barValueLabels",
 
-                    borderWidth: 2,
+    afterDatasetsDraw(chart) {
+        const { ctx } = chart;
 
-                    tension: 0.3
-                }]
-            },
+        chart.data.datasets.forEach((dataset, datasetIndex) => {
+            const meta = chart.getDatasetMeta(datasetIndex);
+
+            meta.data.forEach((bar, index) => {
+                ctx.save();
+                ctx.fillStyle = "#374151";
+                ctx.font = "bold 14px Arial";
+                ctx.textAlign = "center";
+
+                ctx.fillText(
+                    dataset.data[index],
+                    bar.x,
+                    bar.y - 8
+                );
+
+                ctx.restore();
+            });
+        });
+    }
+}],
 
             options: {
                 responsive: true,
@@ -1194,7 +1227,7 @@ function updateProgressChart(workouts) {
                 }
             }
         });
-    };
+    }
 }
 
 document.getElementById("calendar-date").addEventListener(
