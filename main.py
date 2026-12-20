@@ -1329,6 +1329,131 @@ def get_team_strength_progress(
         "most_completed_exercises": most_completed_exercises
     }
 
+@app.get("/teams/{team_id}/athlete-consistency")
+def get_athlete_consistency(
+    team_id: int,
+    db=Depends(get_db),
+    current_user=Depends(require_coach)
+):
+    team = db.query(models.Team).filter(
+        models.Team.id == team_id,
+        models.Team.coach_id == current_user.id
+    ).first()
+
+    if team is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Team not found"
+        )
+
+    athletes = db.query(models.User).join(
+        models.TeamMember,
+        models.TeamMember.user_id == models.User.id
+    ).filter(
+        models.TeamMember.team_id == team_id
+    ).all()
+
+    workouts = db.query(models.TeamWorkout).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    completions = db.query(models.WorkoutCompletion).join(
+        models.TeamWorkout,
+        models.WorkoutCompletion.team_workout_id == models.TeamWorkout.id
+    ).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    today = date.today()
+
+    # Get the current week's Monday
+    current_week = today - timedelta(days=today.weekday())
+
+    weekly_dates = [
+        current_week - timedelta(weeks=i)
+        for i in reversed(range(4))
+    ]
+
+    athlete_consistency = []
+
+    for athlete in athletes:
+
+        athlete_completions = [
+            completion for completion in completions
+            if completion.user_id == athlete.id
+        ]
+
+        completed_workout_ids = {
+            completion.team_workout_id
+            for completion in athlete_completions
+        }
+
+        completed = len(completed_workout_ids)
+
+        missed = sum(
+            1 for workout in workouts
+            if workout.scheduled_date < today
+            and workout.id not in completed_workout_ids
+        )
+
+        upcoming = sum(
+            1 for workout in workouts
+            if workout.scheduled_date >= today
+            and workout.id not in completed_workout_ids
+        )
+
+        assigned = len(workouts)
+
+        completion_rate = (
+            completed / assigned * 100
+            if assigned > 0
+            else 0
+        )
+
+        weekly_consistency = []
+
+        for week_start in weekly_dates:
+
+            week_end = week_start + timedelta(days=7)
+
+            weekly_completed = sum(
+                1 for workout_id in completed_workout_ids
+                if any(
+                    completion.team_workout_id == workout_id
+                    and week_start <= completion.completed_at.date() < week_end
+                    for completion in athlete_completions
+                )
+            )
+
+            weekly_consistency.append({
+                "week_start": week_start.isoformat(),
+                "completed": weekly_completed
+            })
+
+        athlete_consistency.append({
+            "athlete": athlete.username,
+            "assigned": assigned,
+            "completed": completed,
+            "missed": missed,
+            "upcoming": upcoming,
+            "completion_rate": round(completion_rate, 1),
+            "weekly_consistency": weekly_consistency
+        })
+
+    athlete_consistency.sort(
+        key=lambda athlete: athlete["completion_rate"],
+        reverse=True
+    )
+
+    for index, athlete in enumerate(athlete_consistency):
+        athlete["rank"] = index + 1
+
+    return {
+        "team_name": team.name,
+        "athlete_consistency": athlete_consistency
+    }
+
+
 @app.get("/teams/{team_id}/strength-history")
 def get_team_strength_history(
     team_id: int,

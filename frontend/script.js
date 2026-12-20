@@ -1645,6 +1645,16 @@ async function loadTeamStrengthProgress(teamId) {
 
     </div>
 
+    <div class="athlete-consistency-card">
+
+        <h4>Athlete Workout Consistency</h4>
+
+        <div id="athlete-consistency-list">
+            <p>Loading athlete consistency...</p>
+        </div>
+
+    </div>
+
 `;
 
     const athleteProgressList =
@@ -1795,4 +1805,91 @@ async function loadTeamStrengthProgress(teamId) {
 
             updateStrengthChart();
         }
+
+            // Load athlete consistency
+            const consistencyResponse = await fetch(
+                `${API_URL}/teams/${teamId}/athlete-consistency`,
+                {
+                    headers: {
+                        "Authorization": `Bearer ${token}`
+                }
+            }
+        );
+
+        if (!consistencyResponse.ok) {
+            throw new Error("Unable to load athlete consistency.");
+        }
+
+        const consistencyData = await consistencyResponse.json();
+
+        console.log("Athlete consistency:", consistencyData);
+
+        const consistencyList =
+            document.getElementById("athlete-consistency-list");
+
+        consistencyList.innerHTML = "";
+
+        consistencyData.athlete_consistency.forEach(athlete => {
+
+            const athleteCard = document.createElement("div");
+
+            athleteCard.className = "consistency-athlete";
+
+            athleteCard.innerHTML = `
+                <h5>#${athlete.rank} - ${athlete.athlete}</h5>
+
+                <div class="consistency-progress-section">
+                    <div class="consistency-progress-label">
+                        <span>Completion Rate</span>
+                        <strong>${athlete.completion_rate}%</strong>
+                    </div>
+
+                    <div class="consistency-progress-track">
+                        <div
+                            class="consistency-progress-fill"
+                            style="width: ${athlete.completion_rate}%;">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="consistency-stats-grid">
+
+                    <div class="consistency-stat">
+                        <span>Completed</span>
+                        <strong>${athlete.completed}</strong>
+                </div>
+
+                <div class="consistency-stat">
+                    <span>Missed</span>
+                    <strong>${athlete.missed}</strong>
+                </div>
+
+                <div class="consistency-stat">
+                    <span>Upcoming</span>
+                    <strong>${athlete.upcoming}</strong>
+                </div>
+
+            </div>
+
+            <p class="consistency-assigned">
+                Total Assigned: ${athlete.assigned}
+            </p>
+
+                <h6>Weekly Consistency</h6>
+            `;
+
+            athlete.weekly_consistency.forEach(week => {
+
+                const weekInfo = document.createElement("p");
+
+                weekInfo.textContent =
+                    `Week of ${week.week_start}: ${week.completed} completed`;
+
+                athleteCard.appendChild(weekInfo);
+
+            });
+
+            consistencyList.appendChild(athleteCard);
+
+        });
 }
