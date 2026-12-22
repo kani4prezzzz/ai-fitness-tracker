@@ -1556,3 +1556,108 @@ def delete_team_workout(
     return {
         "message": "Assigned workout deleted successfully"
     }
+
+
+@app.get("/teams/{team_id}/training-volume")
+def get_team_training_volume(
+    team_id: int,
+    db=Depends(get_db),
+    current_user=Depends(require_coach)
+):
+    team = db.query(models.Team).filter(
+        models.Team.id == team_id,
+        models.Team.coach_id == current_user.id
+    ).first()
+
+    if team is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Team not found"
+        )
+
+    athletes = db.query(models.User).join(
+        models.TeamMember,
+        models.TeamMember.user_id == models.User.id
+    ).filter(
+        models.TeamMember.team_id == team_id
+    ).all()
+
+    completions = db.query(models.WorkoutCompletion).join(
+        models.TeamWorkout,
+        models.WorkoutCompletion.team_workout_id == models.TeamWorkout.id
+    ).filter(
+        models.TeamWorkout.team_id == team_id
+    ).order_by(
+        models.WorkoutCompletion.completed_at.asc()
+    ).all()
+
+    workouts = db.query(models.TeamWorkout).filter(
+        models.TeamWorkout.team_id == team_id
+    ).all()
+
+    athlete_volume = []
+
+    for athlete in athletes:
+
+        total_volume = 0
+        exercise_max_weights = {}
+        volume_history = []
+
+        for completion in completions:
+
+            if completion.user_id != athlete.id:
+                continue
+
+            workout = next(
+                (
+                    workout for workout in workouts
+                    if workout.id == completion.team_workout_id
+                ),
+                None
+            )
+
+            if workout is None:
+                continue
+
+            if completion.actual_weight is None:
+                continue
+
+            volume = (
+                completion.completed_sets
+                * completion.completed_reps
+                * completion.actual_weight
+            )
+
+            total_volume += volume
+
+            volume_history.append({
+                "exercise": workout.exercise,
+                "date": completion.completed_at.isoformat(),
+                "volume": round(volume, 2)
+            })
+
+            exercise = workout.exercise
+
+            if (
+                exercise not in exercise_max_weights
+                or completion.actual_weight > exercise_max_weights[exercise]
+            ):
+                exercise_max_weights[exercise] = completion.actual_weight
+
+        athlete_volume.append({
+            "athlete": athlete.username,
+            "total_volume": round(total_volume, 2),
+            "exercise_max_weights": [
+                {
+                    "exercise": exercise,
+                    "max_weight": weight
+                }
+                for exercise, weight in exercise_max_weights.items()
+            ],
+            "volume_history": volume_history
+        })
+
+    return {
+        "team_name": team.name,
+        "athlete_volume": athlete_volume
+    }

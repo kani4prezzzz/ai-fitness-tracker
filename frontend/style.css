@@ -866,3 +866,135 @@ button:hover {
 .consistency-athlete p:last-child {
     margin-bottom: 0;
 }
+
+
+/* Athlete Training Volume */
+
+.training-volume-card {
+    background: white;
+    padding: 22px;
+    margin-top: 25px;
+    border-radius: 12px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+}
+
+.training-volume-card h4 {
+    margin-bottom: 20px;
+    font-size: 20px;
+}
+
+.volume-athlete {
+    background: #f8f9fc;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    padding: 18px;
+    margin-bottom: 15px;
+}
+
+.volume-athlete h5 {
+    font-size: 17px;
+    margin-bottom: 12px;
+    color: #1f2937;
+}
+
+.volume-athlete span {
+    display: block;
+    color: #6b7280;
+    font-size: 13px;
+    margin-bottom: 6px;
+}
+
+.volume-athlete strong {
+    font-size: 28px;
+    color: #111827;
+}
+
+.volume-athlete p {
+    color: #6b7283;
+    font-size: 14px;
+    margin-top: 8px;
+}
+
+
+/* Exercise Maximum Weights */
+
+.athlete-max-weights {
+    margin-top: 20px;
+    padding-top: 15px;
+    border-top: 1px solid #e5e7eb;
+}
+
+.athlete-max-weights h6 {
+    font-size: 15px;
+    margin-bottom: 12px;
+    color: #374151;
+}
+
+.exercise-max-weight {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    background: white;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+}
+
+.exercise-max-weight span {
+    color: #4b5563;
+    font-size: 14px;
+}
+
+.exercise-max-weight strong {
+    font-size: 15px;
+    color: #111827;
+}
+
+
+/* Training Volume Over Time Chart */
+
+.training-volume-chart-card {
+    background: white;
+    padding: 22px;
+    margin-top: 25px;
+    border-radius: 12px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+}
+
+.training-volume-chart-card h4 {
+    font-size: 20px;
+    margin-bottom: 20px;
+}
+
+.volume-chart-filters {
+    display: flex;
+    gap: 20px;
+    margin-bottom: 25px;
+    flex-wrap: wrap;
+}
+
+.volume-chart-filters div {
+    flex: 1;
+    min-width: 180px;
+}
+
+.volume-chart-filters label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 600;
+    color: #374151;
+}
+
+.volume-chart-filters select {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: white;
+}
+
+#training-volume-chart {
+    width: 100%;
+    max-height: 350px;
+}

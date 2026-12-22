@@ -6,6 +6,7 @@ const dashboard = document.getElementById("dashboard");
 const coachDashboard = document.getElementById("coach-dashboard");
 
 let strengthProgressionChart = null;
+let trainingVolumeChart = null;
 
 loginButton.addEventListener("click", login);
 
@@ -1624,7 +1625,7 @@ async function loadTeamStrengthProgress(teamId) {
 
     <div class="strength-progression-card">
 
-        <h4>Strength Progression Over Time</h4>
+        <h4>Maximum Weight Progression</h4>
 
         <label for="strength-athlete-select">
             Select Athlete
@@ -1655,6 +1656,40 @@ async function loadTeamStrengthProgress(teamId) {
         </div>
 
     </div>
+
+    </div>
+
+    <div class="training-volume-card">
+
+        <h4>Athlete Training Volume</h4>
+
+        <div id="training-volume-list">
+            <p>Loading training volume...</p>
+        </div>
+
+    </div>
+
+    <div class="training-volume-chart-card">
+        <h4>Training Volume Over Time</h4>
+
+    <div class="volume-chart-filters">
+        <div>
+            <label for="volume-athlete-select">Select Athlete</label>
+            <select id="volume-athlete-select">
+                <option value="">Select an athlete</option>
+            </select>
+        </div>
+
+        <div>
+            <label for="volume-exercise-select">Select Exercise</label>
+            <select id="volume-exercise-select">
+                <option value="">Select an exercise</option>
+            </select>
+        </div>
+    </div>
+
+    <canvas id="training-volume-chart"></canvas>
+</div>
 
 `;
 
@@ -1893,4 +1928,212 @@ async function loadTeamStrengthProgress(teamId) {
             consistencyList.appendChild(athleteCard);
 
         });
+
+// Load athlete training volume
+const volumeResponse = await fetch(
+    `${API_URL}/teams/${teamId}/training-volume`,
+    {
+        headers: {
+            "Authorization": `Bearer ${token}`
+        }
+    }
+);
+
+if (!volumeResponse.ok) {
+    throw new Error("Unable to load training volume.");
+}
+
+const volumeData = await volumeResponse.json();
+
+console.log("Training volume:", volumeData);
+
+const volumeList =
+    document.getElementById("training-volume-list");
+
+volumeList.innerHTML = "";
+
+volumeData.athlete_volume.forEach(athlete => {
+
+    const athleteCard = document.createElement("div");
+
+    athleteCard.className = "volume-athlete";
+
+    let maxWeightHTML = "";
+
+    athlete.exercise_max_weights.forEach(exercise => {
+
+        maxWeightHTML += `
+            <div class="exercise-max-weight">
+                <span>${exercise.exercise}</span>
+                <strong>${exercise.max_weight} lbs</strong>
+            </div>
+        `;
+
+    });
+
+    athleteCard.innerHTML = `
+        <h5>${athlete.athlete}</h5>
+
+        <span>Total Training Volume</span>
+
+        <strong>
+            ${athlete.total_volume.toLocaleString()} lbs
+        </strong>
+
+        <p>Combined workload across completed exercises</p>
+
+        <div class="athlete-max-weights">
+            <h6>Heaviest Recorded Weight</h6>
+            ${maxWeightHTML || "<p>No recorded weights yet.</p>"}
+        </div>
+    `;
+
+    volumeList.appendChild(athleteCard);
+
+    });
+
+// Training Volume Over Time Chart
+
+const volumeAthleteSelect =
+    document.getElementById("volume-athlete-select");
+
+const volumeExerciseSelect =
+    document.getElementById("volume-exercise-select");
+
+const volumeChartCanvas =
+    document.getElementById("training-volume-chart");
+
+// Populate athlete dropdown
+volumeAthleteSelect.innerHTML = "";
+
+volumeData.athlete_volume.forEach(athlete => {
+    const option = document.createElement("option");
+
+    option.value = athlete.athlete;
+    option.textContent = athlete.athlete;
+
+    volumeAthleteSelect.appendChild(option);
+});
+
+// Populate exercises for selected athlete
+function updateVolumeExerciseOptions() {
+
+    const selectedAthlete = volumeData.athlete_volume.find(
+        athlete => athlete.athlete === volumeAthleteSelect.value
+    );
+
+    volumeExerciseSelect.innerHTML = "";
+
+    if (!selectedAthlete) {
+        return;
+    }
+
+    const exercises = [
+        ...new Set(
+            selectedAthlete.volume_history.map(
+                workout => workout.exercise
+            )
+        )
+    ];
+
+    exercises.forEach(exercise => {
+        const option = document.createElement("option");
+
+        option.value = exercise;
+        option.textContent = exercise;
+
+        volumeExerciseSelect.appendChild(option);
+    });
+}
+
+// Build chart using selected athlete and exercise
+function updateTrainingVolumeChart() {
+
+    const selectedAthlete = volumeData.athlete_volume.find(
+        athlete => athlete.athlete === volumeAthleteSelect.value
+    );
+
+    if (!selectedAthlete) {
+        return;
+    }
+
+    const selectedExercise = volumeExerciseSelect.value;
+
+    const history = selectedAthlete.volume_history.filter(
+        workout => workout.exercise === selectedExercise
+    );
+
+    const weeklyVolume = {};
+
+    history.forEach(workout => {
+        const date = new Date(workout.date);
+        const day = date.getDay();
+        const difference = day === 0 ? -6 : 1 - day;
+
+        date.setDate(date.getDate() + difference);
+
+        const weekStart = date.toLocaleDateString("en-CA");
+
+        weeklyVolume[weekStart] =
+            (weeklyVolume[weekStart] || 0) + workout.volume;
+    });
+
+    const labels = Object.keys(weeklyVolume).sort();
+
+    const values = labels.map(week => weeklyVolume[week]);
+
+    if (trainingVolumeChart) {
+        trainingVolumeChart.destroy();
+    }
+
+    trainingVolumeChart = new Chart(volumeChartCanvas, {
+        type: "bar",
+        data: {
+            labels: labels,
+            datasets: [{
+                label: "Weekly Training Volume (lbs)",
+                data: values,
+                borderWidth: 1
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                legend: {
+                    display: true
+                }
+            },
+            scales: {
+                x: {
+                    title: {
+                        display: true,
+                        text: "Week Starting"
+                    }
+                },
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: "Training Volume (lbs)"
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Update dropdowns and chart
+updateVolumeExerciseOptions();
+updateTrainingVolumeChart();
+
+volumeAthleteSelect.addEventListener("change", () => {
+    updateVolumeExerciseOptions();
+    updateTrainingVolumeChart();
+});
+
+volumeExerciseSelect.addEventListener(
+    "change",
+    updateTrainingVolumeChart
+);
+
 }
