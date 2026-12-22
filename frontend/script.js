@@ -1916,18 +1916,33 @@ async function loadTeamStrengthProgress(teamId) {
 
             athlete.weekly_consistency.forEach(week => {
 
-                const weekInfo = document.createElement("p");
+                    const weekInfo = document.createElement("p");
 
-                weekInfo.textContent =
-                    `Week of ${week.week_start}: ${week.completed} completed`;
+               
+weekInfo.textContent = (() => {
+    const weekStart = new Date(`${week.week_start}T12:00:00`);
+    const weekEnd = new Date(weekStart);
 
-                athleteCard.appendChild(weekInfo);
+    weekEnd.setDate(weekEnd.getDate() + 6);
 
-            });
-
-            consistencyList.appendChild(athleteCard);
-
+    const formatDate = (date) => {
+        return date.toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric"
         });
+    };
+
+    return `Week of ${formatDate(weekStart)}–${formatDate(weekEnd)}: ${week.completed} completed`;
+})();
+
+athleteCard.appendChild(weekInfo);
+
+});
+
+consistencyList.appendChild(athleteCard);
+
+});
 
 // Load athlete training volume
 const volumeResponse = await fetch(
@@ -1990,7 +2005,7 @@ volumeData.athlete_volume.forEach(athlete => {
 
     volumeList.appendChild(athleteCard);
 
-    });
+});
 
 // Training Volume Over Time Chart
 
@@ -2134,6 +2149,4 @@ volumeAthleteSelect.addEventListener("change", () => {
 volumeExerciseSelect.addEventListener(
     "change",
     updateTrainingVolumeChart
-);
-
-}
+)};
