@@ -739,7 +739,7 @@ button:hover {
 
 .strength-progression-card canvas {
     width: 100% !important;
-    height: 300px !important;
+    height: 220px !important;
     max-height: none;
     margin-top: 15px;
 }

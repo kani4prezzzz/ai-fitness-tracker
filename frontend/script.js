@@ -1221,6 +1221,7 @@ plugins: [{
 
             options: {
                 responsive: true,
+                maintainAspectRation: false,
 
                 scales: {
                     y: {
