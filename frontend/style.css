@@ -590,6 +590,14 @@ button:hover {
     background: #1d4ed8;
 }
 
+.workout-item button.delete-button {
+    background: #dc2626;
+}
+
+.workout-item button.delete-button:hover {
+    background: #b91c1c;
+}
+
 /* Athlete Dashboard Mobile Layout */
 @media (max-width: 768px) {
 

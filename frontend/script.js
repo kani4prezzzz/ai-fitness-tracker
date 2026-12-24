@@ -220,38 +220,71 @@ async function loadTeamWorkouts() {
             const workoutCard = document.createElement("div");
             workoutCard.className = "workout-item";
 
-            workoutCard.innerHTML = `
-                <h3>${workout.exercise}</h3>
+            const heading = document.createElement("h3");
+            heading.textContent = workout.exercise;
+            workoutCard.appendChild(heading);
 
-                <p>Team: ${workout.team_name}</p>
+            const teamName = document.createElement("p");
+            teamName.textContent = `Team: ${workout.team_name}`;
+            workoutCard.appendChild(teamName);
 
-                <p>Target: ${workout.sets} sets x ${workout.reps} reps</p>
+            const target = document.createElement("p");
+            target.textContent = `Target: ${workout.sets} sets x ${workout.reps} reps`;
+            workoutCard.appendChild(target);
 
-                <p>Scheduled Date: ${workout.scheduled_date}</p>
+            const scheduledDate = document.createElement("p");
+            scheduledDate.textContent = `Scheduled Date: ${workout.scheduled_date}`;
+            workoutCard.appendChild(scheduledDate);
 
-                <p>Target Weight: ${workout.target_weight ?? "Not specified"} lbs</p>
+            const targetWeight = document.createElement("p");
+            targetWeight.textContent = `Target Weight: ${workout.target_weight ?? "Not specified"} lbs`;
+            workoutCard.appendChild(targetWeight);
 
-                <p>${workout.notes ?? ""}</p>
+            const notes = document.createElement("p");
+            notes.textContent = workout.notes ?? "";
+            workoutCard.appendChild(notes);
 
-                <h4>Complete Workout</h4>
+            const completeHeading = document.createElement("h4");
+            completeHeading.textContent = "Complete Workout";
+            workoutCard.appendChild(completeHeading);
 
-                <label>Actual Sets:</label>
-                <input type="number" id="actual-sets-${workout.id}" min="1" value="${workout.sets}">
+            const setsLabel = document.createElement("label");
+            setsLabel.textContent = "Actual Sets:";
+            workoutCard.appendChild(setsLabel);
 
-                <label>Actual Reps:</label>
-                <input type="number" id="actual-reps-${workout.id}" min="1" value="${workout.reps}">
+            const setsInput = document.createElement("input");
+            setsInput.type = "number";
+            setsInput.id = `actual-sets-${workout.id}`;
+            setsInput.min = "1";
+            setsInput.value = workout.sets;
+            workoutCard.appendChild(setsInput);
 
-                <label>Actual Weight:</label>
-                <input type="number" id="actual-weight-${workout.id}" min="0" placeholder="Weight lifted">
+            const repsLabel = document.createElement("label");
+            repsLabel.textContent = "Actual Reps:";
+            workoutCard.appendChild(repsLabel);
 
-                <button id="complete-workout-${workout.id}">
-                    Mark Complete
-                </button>
-            `;
+            const repsInput = document.createElement("input");
+            repsInput.type = "number";
+            repsInput.id = `actual-reps-${workout.id}`;
+            repsInput.min = "1";
+            repsInput.value = workout.reps;
+            workoutCard.appendChild(repsInput);
 
-            const completeButton = workoutCard.querySelector(
-                `#complete-workout-${workout.id}`
-            );
+            const weightLabel = document.createElement("label");
+            weightLabel.textContent = "Actual Weight:";
+            workoutCard.appendChild(weightLabel);
+
+            const weightInput = document.createElement("input");
+            weightInput.type = "number";
+            weightInput.id = `actual-weight-${workout.id}`;
+            weightInput.min = "0";
+            weightInput.placeholder = "Weight lifted";
+            workoutCard.appendChild(weightInput);
+
+            const completeButton = document.createElement("button");
+            completeButton.id = `complete-workout-${workout.id}`;
+            completeButton.textContent = "Mark Complete";
+            workoutCard.appendChild(completeButton);
 
             completeButton.addEventListener("click", async () => {
 
@@ -476,45 +509,42 @@ function displayWorkouts(workouts) {
         return;
     }
 
-    workoutList.innerHTML =
-        workouts
-            .map(workout => `
-                <div class="workout-item">
+    workoutList.innerHTML = "";
 
-                    <strong>
-                        ${workout.exercise}
-                    </strong>
+    workouts.forEach(workout => {
+        const workoutItem = document.createElement("div");
+        workoutItem.className = "workout-item";
 
-                    <p>
-                        Date: ${workout.workout_date}
-                    </p>
+        const exercise = document.createElement("strong");
+        exercise.textContent = workout.exercise;
+        workoutItem.appendChild(exercise);
 
-                    <p>
-                        ${workout.sets} sets ×
-                        ${workout.reps} reps @
-                        ${workout.weight} lbs
-                    </p>
+        const date = document.createElement("p");
+        date.textContent = `Date: ${workout.workout_date}`;
+        workoutItem.appendChild(date);
 
-                    <p>
-                        Volume:
-                        ${workout.volume} lbs
-                    </p>
+        const details = document.createElement("p");
+        details.textContent = `${workout.sets} sets × ${workout.reps} reps @ ${workout.weight} lbs`;
+        workoutItem.appendChild(details);
 
-                    <button
-                        onclick="editWorkout(${workout.id})"
-                        class="edit-button">
-                        Edit
-                    </button>
+        const volume = document.createElement("p");
+        volume.textContent = `Volume: ${workout.volume} lbs`;
+        workoutItem.appendChild(volume);
 
-                    <button
-                        onclick="deleteWorkout(${workout.id})"
-                        class="delete-button">
-                        Delete
-                    </button>
+        const editButton = document.createElement("button");
+        editButton.className = "edit-button";
+        editButton.textContent = "Edit";
+        editButton.addEventListener("click", () => editWorkout(workout.id));
+        workoutItem.appendChild(editButton);
 
-                </div>
-            `)
-            .join("");
+        const deleteButton = document.createElement("button");
+        deleteButton.className = "delete-button";
+        deleteButton.textContent = "Delete";
+        deleteButton.addEventListener("click", () => deleteWorkout(workout.id));
+        workoutItem.appendChild(deleteButton);
+
+        workoutList.appendChild(workoutItem);
+    });
 }
 
 // =========================
@@ -559,46 +589,69 @@ function displayCalendarWorkouts(workouts) {
         return;
     }
 
-    let html = "";
+    calendarWorkouts.innerHTML = "";
 
     // Display personal workouts
     if (selectedWorkouts.length > 0) {
 
-        html += "<h3>My Workouts</h3>";
+        const heading = document.createElement("h3");
+        heading.textContent = "My Workouts";
+        calendarWorkouts.appendChild(heading);
 
-        html += selectedWorkouts.map(workout => `
-            <div class="workout-item">
-                <strong>${workout.exercise}</strong>
-                <p>
-                    ${workout.sets} sets ×
-                    ${workout.reps} reps @
-                    ${workout.weight} lbs
-                </p>
-                <p>Volume: ${workout.volume} lbs</p>
-            </div>
-        `).join("");
+        selectedWorkouts.forEach(workout => {
+            const workoutItem = document.createElement("div");
+            workoutItem.className = "workout-item";
+
+            const exercise = document.createElement("strong");
+            exercise.textContent = workout.exercise;
+            workoutItem.appendChild(exercise);
+
+            const details = document.createElement("p");
+            details.textContent = `${workout.sets} sets × ${workout.reps} reps @ ${workout.weight} lbs`;
+            workoutItem.appendChild(details);
+
+            const volume = document.createElement("p");
+            volume.textContent = `Volume: ${workout.volume} lbs`;
+            workoutItem.appendChild(volume);
+
+            calendarWorkouts.appendChild(workoutItem);
+        });
     }
 
     // Display coach-assigned workouts
     if (selectedTeamWorkouts.length > 0) {
 
-        html += "<h3>Coach-Assigned Workouts</h3>";
+        const heading = document.createElement("h3");
+        heading.textContent = "Coach-Assigned Workouts";
+        calendarWorkouts.appendChild(heading);
 
-        html += selectedTeamWorkouts.map(workout => `
-            <div class="workout-item">
-                <strong>${workout.exercise}</strong>
-                <p>Team: ${workout.team_name}</p>
-                <p>
-                    Target: ${workout.sets} sets ×
-                    ${workout.reps} reps
-                </p>
-                <p>Target Weight: ${workout.target_weight ?? "Not specified"} lbs</p>
-                <p>${workout.notes ?? ""}</p>
-            </div>
-        `).join("");
+        selectedTeamWorkouts.forEach(workout => {
+            const workoutItem = document.createElement("div");
+            workoutItem.className = "workout-item";
+
+            const exercise = document.createElement("strong");
+            exercise.textContent = workout.exercise;
+            workoutItem.appendChild(exercise);
+
+            const team = document.createElement("p");
+            team.textContent = `Team: ${workout.team_name}`;
+            workoutItem.appendChild(team);
+
+            const target = document.createElement("p");
+            target.textContent = `Target: ${workout.sets} sets × ${workout.reps} reps`;
+            workoutItem.appendChild(target);
+
+            const targetWeight = document.createElement("p");
+            targetWeight.textContent = `Target Weight: ${workout.target_weight ?? "Not specified"} lbs`;
+            workoutItem.appendChild(targetWeight);
+
+            const notes = document.createElement("p");
+            notes.textContent = workout.notes ?? "";
+            workoutItem.appendChild(notes);
+
+            calendarWorkouts.appendChild(workoutItem);
+        });
     }
-
-    calendarWorkouts.innerHTML = html;
 }
 
 
@@ -790,26 +843,28 @@ async function getAIRecommendation() {
             );
         }
 
-        aiResult.innerHTML = `
-            <p>
-                <strong>Analysis:</strong>
-                ${data.analysis}
-            </p>
+        aiResult.innerHTML = "";
 
-            <p>
-                <strong>
-                    Positive Observation:
-                </strong>
-                ${data.positive_observation}
-            </p>
+        const analysis = document.createElement("p");
+        const analysisLabel = document.createElement("strong");
+        analysisLabel.textContent = "Analysis:";
+        analysis.appendChild(analysisLabel);
+        analysis.append(` ${data.analysis ?? ""}`);
+        aiResult.appendChild(analysis);
 
-            <p>
-                <strong>
-                    Recommendation:
-                </strong>
-                ${data.recommendation}
-            </p>
-        `;
+        const observation = document.createElement("p");
+        const observationLabel = document.createElement("strong");
+        observationLabel.textContent = "Positive Observation:";
+        observation.appendChild(observationLabel);
+        observation.append(` ${data.positive_observation ?? ""}`);
+        aiResult.appendChild(observation);
+
+        const recommendation = document.createElement("p");
+        const recommendationLabel = document.createElement("strong");
+        recommendationLabel.textContent = "Recommendation:";
+        recommendation.appendChild(recommendationLabel);
+        recommendation.append(` ${data.recommendation ?? ""}`);
+        aiResult.appendChild(recommendation);
 
     } catch (error) {
 
@@ -1308,16 +1363,22 @@ async function loadCoachDashboard() {
         const teamCard = document.createElement("div");
         teamCard.className = "team-card";
 
-        teamCard.innerHTML = `
-            <h4>${team.name}</h4>
-            <p>Athletes: ${team.athlete_count}</p>
-            <p>Members: ${team.athletes.join(", ")}</p>
-            <button>View Team</button>
-        `;
+        const teamName = document.createElement("h4");
+        teamName.textContent = team.name;
+        teamCard.appendChild(teamName);
 
-teamCard.querySelector("button").addEventListener("click", () => {
-    viewTeam(team.id);
-});
+        const athleteCount = document.createElement("p");
+        athleteCount.textContent = `Athletes: ${team.athlete_count}`;
+        teamCard.appendChild(athleteCount);
+
+        const members = document.createElement("p");
+        members.textContent = `Members: ${team.athletes.join(", ")}`;
+        teamCard.appendChild(members);
+
+        const viewButton = document.createElement("button");
+        viewButton.textContent = "View Team";
+        viewButton.addEventListener("click", () => viewTeam(team.id));
+        teamCard.appendChild(viewButton);
 
         teamsContainer.appendChild(teamCard);
 
@@ -1469,12 +1530,22 @@ console.log("Date after defaulting:", dateInput.value);
 
         workoutCard.className = "workout-item";
 
-        workoutCard.innerHTML = `
-            <h4>${workout.exercise}</h4>
-            <p>Target: ${workout.sets} sets x ${workout.reps} reps</p>
-            <p>Scheduled Date: ${workout.scheduled_date}</p>
-            <p class="completion-loading">Loading completion status...</p>
-        `;
+        const exercise = document.createElement("h4");
+        exercise.textContent = workout.exercise;
+        workoutCard.appendChild(exercise);
+
+        const target = document.createElement("p");
+        target.textContent = `Target: ${workout.sets} sets x ${workout.reps} reps`;
+        workoutCard.appendChild(target);
+
+        const scheduledDate = document.createElement("p");
+        scheduledDate.textContent = `Scheduled Date: ${workout.scheduled_date}`;
+        workoutCard.appendChild(scheduledDate);
+
+        const completionLoading = document.createElement("p");
+        completionLoading.className = "completion-loading";
+        completionLoading.textContent = "Loading completion status...";
+        workoutCard.appendChild(completionLoading);
 
         detailsContainer.appendChild(workoutCard);
 
@@ -1538,9 +1609,9 @@ workoutCard.appendChild(deleteButton);
 
         const status = document.createElement("div");
 
-        status.innerHTML = `
-            <p>Completed: ${completionData.completed_count} / ${completionData.athlete_count}</p>
-        `;
+        const completionSummary = document.createElement("p");
+        completionSummary.textContent = `Completed: ${completionData.completed_count} / ${completionData.athlete_count}`;
+        status.appendChild(completionSummary);
 
         completionData.athletes.forEach(athlete => {
 
@@ -1558,7 +1629,7 @@ workoutCard.appendChild(deleteButton);
 
         });
 
-        workoutCard.querySelector(".completion-loading").remove();
+        completionLoading.remove();
 
         workoutCard.appendChild(status);
     }
@@ -1598,17 +1669,17 @@ async function loadTeamStrengthProgress(teamId) {
 
             <div class="strength-stat-card">
                 <h4>Total Assigned</h4>
-                <p>${data.total_assigned}</p>
+                <p id="team-total-assigned"></p>
             </div>
 
             <div class="strength-stat-card">
                 <h4>Workouts Completed</h4>
-                <p>${data.completed_count}</p>
+                <p id="team-completed-count"></p>
             </div>
 
             <div class="strength-stat-card">
                 <h4>Completion Rate</h4>
-                <p>${data.completion_rate}%</p>
+                <p id="team-completion-rate"></p>
             </div>
 
     </div>
@@ -1692,6 +1763,13 @@ async function loadTeamStrengthProgress(teamId) {
 </div>
 
 `;
+
+    document.getElementById("team-total-assigned").textContent =
+        data.total_assigned;
+    document.getElementById("team-completed-count").textContent =
+        data.completed_count;
+    document.getElementById("team-completion-rate").textContent =
+        `${data.completion_rate}%`;
 
     const athleteProgressList =
         document.getElementById("athlete-progress-list");
@@ -1871,48 +1949,62 @@ async function loadTeamStrengthProgress(teamId) {
 
             athleteCard.className = "consistency-athlete";
 
-            athleteCard.innerHTML = `
-                <h5>#${athlete.rank} - ${athlete.athlete}</h5>
+            const athleteHeading = document.createElement("h5");
+            athleteHeading.textContent = `#${athlete.rank} - ${athlete.athlete}`;
+            athleteCard.appendChild(athleteHeading);
 
-                <div class="consistency-progress-section">
-                    <div class="consistency-progress-label">
-                        <span>Completion Rate</span>
-                        <strong>${athlete.completion_rate}%</strong>
-                    </div>
+            const progressSection = document.createElement("div");
+            progressSection.className = "consistency-progress-section";
 
-                    <div class="consistency-progress-track">
-                        <div
-                            class="consistency-progress-fill"
-                            style="width: ${athlete.completion_rate}%;">
-                        </div>
-                    </div>
-                </div>
+            const progressLabel = document.createElement("div");
+            progressLabel.className = "consistency-progress-label";
+            const progressLabelText = document.createElement("span");
+            progressLabelText.textContent = "Completion Rate";
+            const progressValue = document.createElement("strong");
+            progressValue.textContent = `${athlete.completion_rate}%`;
+            progressLabel.append(progressLabelText, progressValue);
+            progressSection.appendChild(progressLabel);
 
-                <div class="consistency-stats-grid">
+            const progressTrack = document.createElement("div");
+            progressTrack.className = "consistency-progress-track";
+            const progressFill = document.createElement("div");
+            progressFill.className = "consistency-progress-fill";
+            const completionRate = Number(athlete.completion_rate);
+            const safeCompletionRate = Number.isFinite(completionRate)
+                ? Math.min(100, Math.max(0, completionRate))
+                : 0;
+            progressFill.style.width = `${safeCompletionRate}%`;
+            progressTrack.appendChild(progressFill);
+            progressSection.appendChild(progressTrack);
+            athleteCard.appendChild(progressSection);
 
-                    <div class="consistency-stat">
-                        <span>Completed</span>
-                        <strong>${athlete.completed}</strong>
-                </div>
+            const statsGrid = document.createElement("div");
+            statsGrid.className = "consistency-stats-grid";
 
-                <div class="consistency-stat">
-                    <span>Missed</span>
-                    <strong>${athlete.missed}</strong>
-                </div>
+            const appendConsistencyStat = (label, value) => {
+                const stat = document.createElement("div");
+                stat.className = "consistency-stat";
+                const statLabel = document.createElement("span");
+                statLabel.textContent = label;
+                const statValue = document.createElement("strong");
+                statValue.textContent = value;
+                stat.append(statLabel, statValue);
+                statsGrid.appendChild(stat);
+            };
 
-                <div class="consistency-stat">
-                    <span>Upcoming</span>
-                    <strong>${athlete.upcoming}</strong>
-                </div>
+            appendConsistencyStat("Completed", athlete.completed);
+            appendConsistencyStat("Missed", athlete.missed);
+            appendConsistencyStat("Upcoming", athlete.upcoming);
+            athleteCard.appendChild(statsGrid);
 
-            </div>
+            const assigned = document.createElement("p");
+            assigned.className = "consistency-assigned";
+            assigned.textContent = `Total Assigned: ${athlete.assigned}`;
+            athleteCard.appendChild(assigned);
 
-            <p class="consistency-assigned">
-                Total Assigned: ${athlete.assigned}
-            </p>
-
-                <h6>Weekly Consistency</h6>
-            `;
+            const weeklyHeading = document.createElement("h6");
+            weeklyHeading.textContent = "Weekly Consistency";
+            athleteCard.appendChild(weeklyHeading);
 
             athlete.weekly_consistency.forEach(week => {
 
@@ -1973,35 +2065,50 @@ volumeData.athlete_volume.forEach(athlete => {
 
     athleteCard.className = "volume-athlete";
 
-    let maxWeightHTML = "";
+    const athleteName = document.createElement("h5");
+    athleteName.textContent = athlete.athlete;
+    athleteCard.appendChild(athleteName);
+
+    const volumeLabel = document.createElement("span");
+    volumeLabel.textContent = "Total Training Volume";
+    athleteCard.appendChild(volumeLabel);
+
+    const totalVolume = document.createElement("strong");
+    totalVolume.textContent = `${Number(athlete.total_volume).toLocaleString()} lbs`;
+    athleteCard.appendChild(totalVolume);
+
+    const description = document.createElement("p");
+    description.textContent = "Combined workload across completed exercises";
+    athleteCard.appendChild(description);
+
+    const maxWeights = document.createElement("div");
+    maxWeights.className = "athlete-max-weights";
+    const maxWeightsHeading = document.createElement("h6");
+    maxWeightsHeading.textContent = "Heaviest Recorded Weight";
+    maxWeights.appendChild(maxWeightsHeading);
 
     athlete.exercise_max_weights.forEach(exercise => {
+        const exerciseRow = document.createElement("div");
+        exerciseRow.className = "exercise-max-weight";
 
-        maxWeightHTML += `
-            <div class="exercise-max-weight">
-                <span>${exercise.exercise}</span>
-                <strong>${exercise.max_weight} lbs</strong>
-            </div>
-        `;
+        const exerciseName = document.createElement("span");
+        exerciseName.textContent = exercise.exercise;
+        exerciseRow.appendChild(exerciseName);
 
+        const maxWeight = document.createElement("strong");
+        maxWeight.textContent = `${exercise.max_weight} lbs`;
+        exerciseRow.appendChild(maxWeight);
+
+        maxWeights.appendChild(exerciseRow);
     });
 
-    athleteCard.innerHTML = `
-        <h5>${athlete.athlete}</h5>
+    if (athlete.exercise_max_weights.length === 0) {
+        const emptyMessage = document.createElement("p");
+        emptyMessage.textContent = "No recorded weights yet.";
+        maxWeights.appendChild(emptyMessage);
+    }
 
-        <span>Total Training Volume</span>
-
-        <strong>
-            ${athlete.total_volume.toLocaleString()} lbs
-        </strong>
-
-        <p>Combined workload across completed exercises</p>
-
-        <div class="athlete-max-weights">
-            <h6>Heaviest Recorded Weight</h6>
-            ${maxWeightHTML || "<p>No recorded weights yet.</p>"}
-        </div>
-    `;
+    athleteCard.appendChild(maxWeights);
 
     volumeList.appendChild(athleteCard);
 
