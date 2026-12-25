@@ -117,6 +117,12 @@ class TeamWorkout(Base):
         nullable=False
     )
 
+    assigned_athlete_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=True,
+        index=True
+    )
+
     exercise: Mapped[str] = mapped_column(
         String(100),
         nullable=False
@@ -155,6 +161,14 @@ class TeamWorkout(Base):
 
 class WorkoutCompletion(Base):
     __tablename__ = "workout_completions"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "team_workout_id",
+            "user_id",
+            name="uq_workout_completions_team_workout_user"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
 

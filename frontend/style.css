@@ -481,6 +481,7 @@ button:hover {
 }
 
 #assign-workout-form input,
+#assign-workout-form select,
 #assign-workout-form textarea {
     width: 100%;
     padding: 12px;

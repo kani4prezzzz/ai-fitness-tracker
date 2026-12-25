@@ -1,13 +1,19 @@
 import secrets
+import hashlib
+import hmac
+import ipaddress
 from dotenv import load_dotenv
 import os
+from urllib.parse import urlsplit
 
 load_dotenv()
 
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
-from fastapi import FastAPI, Depends, HTTPException
-from fastapi.responses import FileResponse 
+from fastapi import FastAPI, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -15,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from database import engine, Base, SessionLocal
 import models
 from passlib.context import CryptContext
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm 
+from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError, jwt
 from datetime import date, datetime, timezone, timedelta
 from ai_service import generate_ai_recommendation
@@ -35,7 +41,173 @@ if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY is missing. Check your .env file.")
 
 ALGORITHM = "HS256"
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+ACCESS_TOKEN_EXPIRE_MINUTES = 60
+AUTH_COOKIE_NAME = "fitness_access_token"
+CSRF_COOKIE_NAME = "csrf_token"
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+
+
+def resolve_cookie_secure(app_env: str, cookie_secure_value: str | None):
+    if app_env not in {"development", "test", "production"}:
+        raise RuntimeError(
+            "APP_ENV must be development, test, or production."
+        )
+
+    if cookie_secure_value is None:
+        if app_env == "production":
+            raise RuntimeError(
+                "COOKIE_SECURE=true is required in production."
+            )
+        return False
+
+    normalized_value = cookie_secure_value.strip().lower()
+    if normalized_value not in {"true", "false"}:
+        raise RuntimeError("COOKIE_SECURE must be exactly true or false.")
+
+    cookie_secure = normalized_value == "true"
+    if app_env == "production" and not cookie_secure:
+        raise RuntimeError("COOKIE_SECURE=true is required in production.")
+
+    return cookie_secure
+
+
+COOKIE_SECURE = resolve_cookie_secure(APP_ENV, os.getenv("COOKIE_SECURE"))
+
+
+def resolve_app_origin(app_env: str, configured_origin: str | None):
+    normalized_env = app_env.strip().lower()
+    if normalized_env not in {"development", "test", "production"}:
+        raise RuntimeError(
+            "APP_ENV must be development, test, or production."
+        )
+
+    if configured_origin is None or not configured_origin.strip():
+        if normalized_env == "production":
+            raise RuntimeError("APP_ORIGIN must be explicitly set in production.")
+        return "http://127.0.0.1:8000"
+
+    origin = configured_origin.strip().rstrip("/")
+    try:
+        parsed_origin = urlsplit(origin)
+        hostname = parsed_origin.hostname
+        port = parsed_origin.port
+    except ValueError as error:
+        raise RuntimeError("APP_ORIGIN must be a valid origin URL.") from error
+
+    if (
+        parsed_origin.scheme.lower() not in {"http", "https"}
+        or not hostname
+        or parsed_origin.username is not None
+        or parsed_origin.password is not None
+        or parsed_origin.path
+        or parsed_origin.query
+        or parsed_origin.fragment
+    ):
+        raise RuntimeError("APP_ORIGIN must contain only a scheme, host, and port.")
+
+    scheme = parsed_origin.scheme.lower()
+    normalized_hostname = hostname.lower().rstrip(".")
+    if normalized_env == "production":
+        if scheme != "https":
+            raise RuntimeError("APP_ORIGIN must use HTTPS in production.")
+
+        is_loopback = normalized_hostname == "localhost" or normalized_hostname.endswith(
+            ".localhost"
+        )
+        try:
+            is_loopback = is_loopback or ipaddress.ip_address(
+                normalized_hostname
+            ).is_loopback
+        except ValueError:
+            pass
+
+        if is_loopback:
+            raise RuntimeError("APP_ORIGIN cannot use localhost in production.")
+
+    hostname_part = (
+        f"[{normalized_hostname}]"
+        if ":" in normalized_hostname
+        else normalized_hostname
+    )
+    default_port = 443 if scheme == "https" else 80
+    port_part = f":{port}" if port is not None and port != default_port else ""
+    return f"{scheme}://{hostname_part}{port_part}"
+
+
+APP_ORIGIN = resolve_app_origin(APP_ENV, os.getenv("APP_ORIGIN"))
+
+
+def create_csrf_token(session_jti: str):
+    nonce = secrets.token_urlsafe(32)
+    signature = hmac.new(
+        SECRET_KEY.encode("utf-8"),
+        f"csrf:{session_jti}:{nonce}".encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+    return f"{nonce}.{signature}"
+
+
+def is_valid_csrf_token(
+    cookie_token: str | None,
+    header_token: str | None,
+    session_jti: str | None
+):
+    if not cookie_token or not header_token or not session_jti:
+        return False
+
+    if not hmac.compare_digest(cookie_token, header_token):
+        return False
+
+    try:
+        nonce, signature = cookie_token.rsplit(".", 1)
+    except ValueError:
+        return False
+
+    expected_signature = hmac.new(
+        SECRET_KEY.encode("utf-8"),
+        f"csrf:{session_jti}:{nonce}".encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+    return hmac.compare_digest(signature, expected_signature)
+
+
+@app.middleware("http")
+async def validate_origin_and_csrf(request: Request, call_next):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        request_origin = request.headers.get("origin", "").rstrip("/")
+        if request_origin != APP_ORIGIN:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Invalid request origin"}
+            )
+
+        # Registration is unauthenticated, and login is protected by Origin
+        # validation above. Cookie-authenticated mutations need the CSRF token.
+        auth_cookie = request.cookies.get(AUTH_COOKIE_NAME)
+        if request.url.path not in {"/login", "/users"} and auth_cookie:
+            try:
+                auth_payload = jwt.decode(
+                    auth_cookie,
+                    SECRET_KEY,
+                    algorithms=[ALGORITHM]
+                )
+            except JWTError:
+                # Let get_current_user return the standard 401 for bad JWTs.
+                return await call_next(request)
+
+            session_jti = auth_payload.get("jti")
+            if not is_valid_csrf_token(
+                request.cookies.get(CSRF_COOKIE_NAME),
+                request.headers.get("x-csrf-token"),
+                session_jti
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Invalid or missing CSRF token"}
+                )
+
+    return await call_next(request)
 
 Base.metadata.create_all(bind=engine)
 
@@ -47,9 +219,16 @@ def get_db():
         db.close()
 
 def get_current_user(
-        token: str = Depends(oauth2_scheme),
+        request: Request,
         db=Depends(get_db)
 ):
+    token = request.cookies.get(AUTH_COOKIE_NAME)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated"
+        )
+
     try:
         payload = jwt.decode(
             token,
@@ -71,8 +250,16 @@ def get_current_user(
             detail="Invalid token"
         )
 
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid token"
+        )
+
     user = db.query(models.User).filter(
-        models.User.id == int(user_id)
+        models.User.id == user_id
     ).first()
 
     if user is None:
@@ -116,6 +303,7 @@ class TeamWorkoutCreate(BaseModel):
     target_weight: float | None = None
     scheduled_date: date
     notes: str | None = None
+    athlete_id: int | None = Field(default=None, ge=1)
 
 class WorkoutCompletionCreate(BaseModel):
     completed_sets: int
@@ -135,6 +323,7 @@ def require_coach(
 
 @app.post("/login")
 def login(
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db=Depends(get_db)
 ):
@@ -161,7 +350,10 @@ def login(
     token_data = {
         "sub": str(db_user.id),
         "username": db_user.username,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=60)
+        "jti": secrets.token_urlsafe(32),
+        "exp": datetime.now(timezone.utc) + timedelta(
+            minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+        )
     }
 
     token = jwt.encode(
@@ -171,10 +363,48 @@ def login(
     )
 
 
-    return {
-        "access_token": token,
-        "token_type": "bearer"
+    cookie_options = {
+        "path": "/",
+        "max_age": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        "secure": COOKIE_SECURE,
+        "samesite": "lax"
     }
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        **cookie_options
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=create_csrf_token(token_data["jti"]),
+        httponly=False,
+        **cookie_options
+    )
+
+    return {"message": "Login successful"}
+
+
+@app.post("/logout")
+def logout(
+    response: Response,
+    current_user=Depends(get_current_user)
+):
+    response.delete_cookie(
+        key=AUTH_COOKIE_NAME,
+        path="/",
+        secure=COOKIE_SECURE,
+        httponly=True,
+        samesite="lax"
+    )
+    response.delete_cookie(
+        key=CSRF_COOKIE_NAME,
+        path="/",
+        secure=COOKIE_SECURE,
+        httponly=False,
+        samesite="lax"
+    )
+    return {"message": "Logged out successfully"}
 
 
 @app.post("/users")
@@ -982,17 +1212,22 @@ def get_coach_teams(
     results = []
 
     for team in teams:
-        athletes = db.query(models.User.username).join(
+        athletes = db.query(models.User.id, models.User.username).join(
             models.TeamMember,
             models.TeamMember.user_id == models.User.id
         ).filter(
-            models.TeamMember.team_id == team.id
+            models.TeamMember.team_id == team.id,
+            models.User.role == "athlete"
         ).all()
 
         results.append({
             "id": team.id,
             "name": team.name,
-            "athletes": [athlete[0] for athlete in athletes],
+            "athletes": [athlete.username for athlete in athletes],
+            "members": [
+                {"id": athlete.id, "username": athlete.username}
+                for athlete in athletes
+            ],
             "athlete_count": len(athletes)
         })
 
@@ -1016,8 +1251,24 @@ def assign_team_workout(
             detail="Team not found"
         )
 
+    if workout.athlete_id is not None:
+        membership = db.query(models.TeamMember).join(
+            models.User,
+            models.User.id == models.TeamMember.user_id
+        ).filter(
+            models.TeamMember.team_id == team.id,
+            models.TeamMember.user_id == workout.athlete_id,
+            models.User.role == "athlete"
+        ).first()
+        if membership is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected athlete is not a member of this team"
+            )
+
     db_workout = models.TeamWorkout(
         team_id=team.id,
+        assigned_athlete_id=workout.athlete_id,
         exercise=workout.exercise,
         sets=workout.sets,
         reps=workout.reps,
@@ -1034,7 +1285,8 @@ def assign_team_workout(
         "message": "Workout assigned successfully",
         "workout_id": db_workout.id,
         "team_name": team.name,
-        "exercise": db_workout.exercise
+        "exercise": db_workout.exercise,
+        "assigned_athlete_id": db_workout.assigned_athlete_id
     }
 
 @app.get("/teams/{team_id}/workouts")
@@ -1070,6 +1322,22 @@ def get_team_workouts(
         models.TeamWorkout.team_id == team_id
     ).order_by(models.TeamWorkout.scheduled_date).all()
 
+    athlete_names = {
+        athlete.id: athlete.username
+        for athlete in db.query(models.User).filter(
+            models.User.id.in_(
+                [workout.assigned_athlete_id for workout in workouts
+                 if workout.assigned_athlete_id is not None]
+            )
+        ).all()
+    } if any(workout.assigned_athlete_id is not None for workout in workouts) else {}
+
+    visible_workouts = workouts if is_coach else [
+        workout for workout in workouts
+        if workout.assigned_athlete_id is None
+        or workout.assigned_athlete_id == current_user.id
+    ]
+
     return [
         {
             "id": workout.id,
@@ -1078,9 +1346,11 @@ def get_team_workouts(
             "reps": workout.reps,
             "target_weight": workout.target_weight,
             "scheduled_date": workout.scheduled_date,
-            "notes": workout.notes
+            "notes": workout.notes,
+            "assigned_athlete_id": workout.assigned_athlete_id,
+            "assigned_athlete_name": athlete_names.get(workout.assigned_athlete_id)
         }
-        for workout in workouts
+        for workout in visible_workouts
     ]
 
 @app.get("/my-team-workouts")
@@ -1098,7 +1368,11 @@ def get_my_team_workouts(
         models.Team,
         models.Team.id == models.TeamWorkout.team_id
     ).filter(
-        models.TeamMember.user_id == current_user.id
+        models.TeamMember.user_id == current_user.id,
+        or_(
+            models.TeamWorkout.assigned_athlete_id.is_(None),
+            models.TeamWorkout.assigned_athlete_id == current_user.id
+        )
     ).order_by(
         models.TeamWorkout.scheduled_date
     ).all()
@@ -1112,7 +1386,10 @@ def get_my_team_workouts(
             "target_weight": workout.target_weight,
             "scheduled_date": workout.scheduled_date,
             "notes": workout.notes,
-            "team_name": team_name
+            "team_name": team_name,
+            "assigned_athlete_id": workout.assigned_athlete_id,
+            "assigned_athlete_name": current_user.username
+            if workout.assigned_athlete_id is not None else None
         }
         for workout, team_name in workouts
     ]
@@ -1145,6 +1422,15 @@ def complete_team_workout(
             detail="You are not a member of this team"
         )
 
+    if (
+        team_workout.assigned_athlete_id is not None
+        and team_workout.assigned_athlete_id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="This workout is assigned to another athlete"
+        )
+
     existing_completion = db.query(models.WorkoutCompletion).filter(
         models.WorkoutCompletion.team_workout_id == team_workout_id,
         models.WorkoutCompletion.user_id == current_user.id
@@ -1165,7 +1451,28 @@ def complete_team_workout(
     )
 
     db.add(db_completion)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        constraint_name = getattr(
+            getattr(getattr(error, "orig", None), "diag", None),
+            "constraint_name",
+            None
+        )
+        sqlite_unique_message = (
+            "UNIQUE constraint failed: "
+            "workout_completions.team_workout_id, workout_completions.user_id"
+        )
+        if (
+            constraint_name == "uq_workout_completions_team_workout_user"
+            or sqlite_unique_message in str(error.orig)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="You have already completed this workout"
+            ) from error
+        raise
     db.refresh(db_completion)
 
     return {
@@ -1201,6 +1508,12 @@ def get_workout_completions(
         models.TeamMember.team_id == team_workout.team_id
     ).all()
 
+    if team_workout.assigned_athlete_id is not None:
+        athletes = [
+            athlete for athlete in athletes
+            if athlete.id == team_workout.assigned_athlete_id
+        ]
+
     completions = db.query(models.WorkoutCompletion).filter(
         models.WorkoutCompletion.team_workout_id == team_workout_id
     ).all()
@@ -1225,6 +1538,10 @@ def get_workout_completions(
 
     return {
         "exercise": team_workout.exercise,
+        "assigned_athlete_id": team_workout.assigned_athlete_id,
+        "assigned_athlete": next(
+            (athlete.username for athlete in athletes), None
+        ) if team_workout.assigned_athlete_id is not None else None,
         "athlete_count": len(athletes),
         "completed_count": len(completions),
         "athletes": results
@@ -1265,8 +1582,30 @@ def get_team_strength_progress(
         models.TeamWorkout.team_id == team_id
     ).all()
 
-    total_assigned = len(workouts) * len(athletes)
-    completed_count = len(completions)
+    workouts_by_id = {workout.id: workout for workout in workouts}
+    assigned_by_athlete = {
+        athlete.id: [
+            workout for workout in workouts
+            if workout.assigned_athlete_id is None
+            or workout.assigned_athlete_id == athlete.id
+        ]
+        for athlete in athletes
+    }
+    athlete_ids = {athlete.id for athlete in athletes}
+    completed_count = sum(
+        1 for completion in completions
+        if completion.user_id in athlete_ids
+        and completion.team_workout_id in workouts_by_id
+        and (
+            workouts_by_id[completion.team_workout_id].assigned_athlete_id is None
+            or workouts_by_id[completion.team_workout_id].assigned_athlete_id
+            == completion.user_id
+        )
+    )
+    total_assigned = sum(
+        len(assigned_workouts)
+        for assigned_workouts in assigned_by_athlete.values()
+    )
 
     completion_rate = (
         completed_count / total_assigned * 100
@@ -1287,6 +1626,12 @@ def get_team_strength_progress(
         )
 
         if workout:
+            if (
+                workout.assigned_athlete_id is not None
+                and workout.assigned_athlete_id != completion.user_id
+            ):
+                continue
+
             exercise = workout.exercise
 
             exercise_frequency[exercise] = (
@@ -1309,15 +1654,18 @@ def get_team_strength_progress(
 
     for athlete in athletes:
 
+        assigned_workouts = assigned_by_athlete[athlete.id]
+        assigned_workout_ids = {workout.id for workout in assigned_workouts}
         athlete_completed = sum(
             1 for completion in completions
             if completion.user_id == athlete.id
+            and completion.team_workout_id in assigned_workout_ids
         )
 
         athlete_progress.append({
             "athlete": athlete.username,
             "completed": athlete_completed,
-            "assigned": len(workouts)
+            "assigned": len(assigned_workouts)
         })
 
     return {
@@ -1378,9 +1726,16 @@ def get_athlete_consistency(
 
     for athlete in athletes:
 
+        assigned_workouts = [
+            workout for workout in workouts
+            if workout.assigned_athlete_id is None
+            or workout.assigned_athlete_id == athlete.id
+        ]
+        assigned_workout_ids = {workout.id for workout in assigned_workouts}
         athlete_completions = [
             completion for completion in completions
             if completion.user_id == athlete.id
+            and completion.team_workout_id in assigned_workout_ids
         ]
 
         completed_workout_ids = {
@@ -1391,18 +1746,18 @@ def get_athlete_consistency(
         completed = len(completed_workout_ids)
 
         missed = sum(
-            1 for workout in workouts
+            1 for workout in assigned_workouts
             if workout.scheduled_date < today
             and workout.id not in completed_workout_ids
         )
 
         upcoming = sum(
-            1 for workout in workouts
+            1 for workout in assigned_workouts
             if workout.scheduled_date >= today
             and workout.id not in completed_workout_ids
         )
 
-        assigned = len(workouts)
+        assigned = len(assigned_workouts)
 
         completion_rate = (
             completed / assigned * 100
@@ -1512,7 +1867,14 @@ def get_team_strength_history(
             None
         )
 
-        if workout and athlete:
+        if (
+            workout
+            and athlete
+            and (
+                workout.assigned_athlete_id is None
+                or workout.assigned_athlete_id == completion.user_id
+            )
+        ):
             strength_history.append({
                 "athlete": athlete.username,
                 "exercise": workout.exercise,
@@ -1617,6 +1979,12 @@ def get_team_training_volume(
             )
 
             if workout is None:
+                continue
+
+            if (
+                workout.assigned_athlete_id is not None
+                and workout.assigned_athlete_id != athlete.id
+            ):
                 continue
 
             if completion.actual_weight is None:

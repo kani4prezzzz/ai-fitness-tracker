@@ -1,14 +1,34 @@
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = window.location.origin;
 
 const loginButton = document.getElementById("login-button");
 const loginMessage = document.getElementById("login-message");
 const dashboard = document.getElementById("dashboard");
 const coachDashboard = document.getElementById("coach-dashboard");
+const logoutButton = document.getElementById("logout-button");
 
 let strengthProgressionChart = null;
 let trainingVolumeChart = null;
 
 loginButton.addEventListener("click", login);
+logoutButton.addEventListener("click", logout);
+
+// Remove any bearer token left by an earlier version of the app.
+localStorage.removeItem("token");
+
+function getCsrfToken() {
+    const csrfCookie = document.cookie
+        .split(";")
+        .map(cookie => cookie.trim())
+        .find(cookie => cookie.startsWith("csrf_token="));
+
+    return csrfCookie
+        ? decodeURIComponent(csrfCookie.slice("csrf_token=".length))
+        : "";
+}
+
+function getCsrfHeaders() {
+    return { "X-CSRF-Token": getCsrfToken() };
+}
 
 
 // =========================
@@ -62,18 +82,9 @@ async function login() {
             return;
         }
 
-        localStorage.setItem(
-            "token",
-            data.access_token
-        );
-
         const userResponse = await fetch(
             `${API_URL}/users/me`,
-            {
-                headers: {
-                    "Authorization": `Bearer ${data.access_token}`
-                }
-            }
+            { credentials: "same-origin" }
         );
 
         if (!userResponse.ok) {
@@ -83,6 +94,7 @@ async function login() {
         const user = await userResponse.json();
 
         localStorage.setItem("role", user.role);
+        logoutButton.hidden = false;
         console.log("Logged-in user:", user);
 
         loginMessage.textContent =
@@ -115,6 +127,89 @@ async function login() {
     }
 }
 
+async function logout() {
+    try {
+        const response = await fetch(`${API_URL}/logout`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: getCsrfHeaders()
+        });
+
+        if (!response.ok) {
+            const data = await response.json();
+            throw new Error(data.detail || "Unable to log out.");
+        }
+
+        localStorage.removeItem("role");
+        localStorage.removeItem("token");
+        dashboard.style.display = "none";
+        coachDashboard.style.display = "none";
+        document.querySelector(".login-section").style.display = "block";
+        document.getElementById("username").value = "";
+        document.getElementById("password").value = "";
+        loginMessage.textContent = "You have been logged out.";
+        logoutButton.hidden = true;
+        window.teamWorkouts = [];
+        window.coachTeams = [];
+
+        [
+            "workout-list",
+            "team-workouts-list",
+            "calendar-workouts",
+            "calendar-grid",
+            "coach-teams",
+            "team-details",
+            "strength-stats"
+        ].forEach(id => {
+            document.getElementById(id).replaceChildren();
+        });
+
+        document.getElementById("workout-count").textContent = "0";
+        document.getElementById("total-sets").textContent = "0";
+        document.getElementById("total-reps").textContent = "0";
+        document.getElementById("total-volume").textContent = "0 lbs";
+        document.getElementById("weekly-goal").value = "4";
+        document.getElementById("weekly-goal-progress").textContent =
+            "Loading weekly progress...";
+        document.getElementById("weekly-progress-bar").value = 0;
+        document.getElementById("weekly-goal-message").textContent = "";
+        document.getElementById("ai-result").textContent =
+            "Your recommendation will appear here.";
+        document.getElementById("team-strength-progress").style.display = "none";
+
+        ["exercise", "workout-date", "sets", "reps", "weight", "calendar-date"].forEach(id => {
+            document.getElementById(id).value = "";
+        });
+        const exerciseSelect = document.getElementById("exercise-select");
+        exerciseSelect.replaceChildren();
+        const exercisePlaceholder = document.createElement("option");
+        exercisePlaceholder.value = "";
+        exercisePlaceholder.textContent = "Select an exercise";
+        exerciseSelect.appendChild(exercisePlaceholder);
+
+        const addWorkoutButton = document.getElementById("add-workout-button");
+        delete addWorkoutButton.dataset.editingId;
+        addWorkoutButton.textContent = "Add Workout";
+        document.getElementById("workout-message").textContent = "";
+
+        if (strengthProgressionChart) {
+            strengthProgressionChart.destroy();
+            strengthProgressionChart = null;
+        }
+        if (progressChart) {
+            progressChart.destroy();
+            progressChart = null;
+        }
+        if (trainingVolumeChart) {
+            trainingVolumeChart.destroy();
+            trainingVolumeChart = null;
+        }
+    } catch (error) {
+        console.error(error);
+        loginMessage.textContent = error.message;
+    }
+}
+
 
 // =========================
 // LOAD DASHBOARD
@@ -124,21 +219,9 @@ async function loadDashboard() {
 
     try {
 
-        const token =
-            localStorage.getItem("token");
-
-        if (!token) {
-            return;
-        }
-
         const response = await fetch(
             `${API_URL}/workouts/history`,
-            {
-                headers: {
-                    "Authorization":
-                        `Bearer ${token}`
-                }
-            }
+            { credentials: "same-origin" }
         );
 
         if (!response.ok) {
@@ -184,14 +267,10 @@ async function loadTeamWorkouts() {
 
     try {
 
-        const token = localStorage.getItem("token");
-
         const response = await fetch(
             `${API_URL}/my-team-workouts`,
             {
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                }
+                credentials: "same-origin"
             }
         );
 
@@ -227,6 +306,12 @@ async function loadTeamWorkouts() {
             const teamName = document.createElement("p");
             teamName.textContent = `Team: ${workout.team_name}`;
             workoutCard.appendChild(teamName);
+
+            const assignmentTarget = document.createElement("p");
+            assignmentTarget.textContent = workout.assigned_athlete_name
+                ? `Assigned to: ${workout.assigned_athlete_name}`
+                : "Assigned to: Entire team";
+            workoutCard.appendChild(assignmentTarget);
 
             const target = document.createElement("p");
             target.textContent = `Target: ${workout.sets} sets x ${workout.reps} reps`;
@@ -287,44 +372,59 @@ async function loadTeamWorkouts() {
             workoutCard.appendChild(completeButton);
 
             completeButton.addEventListener("click", async () => {
-
-                const completedSets = Number(
-                    document.getElementById(`actual-sets-${workout.id}`).value
-                );
-
-                const completedReps = Number(
-                    document.getElementById(`actual-reps-${workout.id}`).value
-                );
-
-                const actualWeight = Number(
-                    document.getElementById(`actual-weight-${workout.id}`).value
-                );
-
-                const response = await fetch(
-                    `${API_URL}/team-workouts/${workout.id}/complete`,
-                    {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "Authorization": `Bearer ${token}`
-                        },
-                        body: JSON.stringify({
-                            completed_sets: completedSets,
-                            completed_reps: completedReps,
-                            actual_weight: actualWeight
-                        })
-                    }
-                );
-
-                if (!response.ok) {
-                    const error = await response.json();
-                    alert(error.detail || "Unable to complete workout.");
+                if (completeButton.disabled) {
                     return;
                 }
 
-                alert("Workout completed successfully!");
+                const originalText = completeButton.textContent;
+                completeButton.disabled = true;
+                completeButton.textContent = "Saving...";
 
-                loadTeamWorkouts();
+                try {
+                    const completedSets = Number(
+                        document.getElementById(`actual-sets-${workout.id}`).value
+                    );
+
+                    const completedReps = Number(
+                        document.getElementById(`actual-reps-${workout.id}`).value
+                    );
+
+                    const actualWeight = Number(
+                        document.getElementById(`actual-weight-${workout.id}`).value
+                    );
+
+                    const response = await fetch(
+                        `${API_URL}/team-workouts/${workout.id}/complete`,
+                        {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                ...getCsrfHeaders()
+                            },
+                            body: JSON.stringify({
+                                completed_sets: completedSets,
+                                completed_reps: completedReps,
+                                actual_weight: actualWeight
+                            })
+                        }
+                    );
+
+                    if (!response.ok) {
+                        const error = await response.json();
+                        alert(error.detail || "Unable to complete workout.");
+                        return;
+                    }
+
+                    alert("Workout completed successfully!");
+
+                    await loadTeamWorkouts();
+                } catch (error) {
+                    console.error(error);
+                    alert(error.message || "Unable to complete workout.");
+                } finally {
+                    completeButton.disabled = false;
+                    completeButton.textContent = originalText;
+                }
             });
 
             container.appendChild(workoutCard);
@@ -350,15 +450,9 @@ async function loadWeeklyGoal() {
 
     try {
 
-        const token = localStorage.getItem("token");
-
         const response = await fetch(
             `${API_URL}/goals/weekly`,
-            {
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                }
-            }
+            { credentials: "same-origin" }
         );
 
         if (!response.ok) {
@@ -401,8 +495,6 @@ async function saveWeeklyGoal() {
         document.getElementById("weekly-goal-message").textContent =
             "Saving your goal...";
 
-        const token = localStorage.getItem("token");
-
         const weeklyGoal = Number(
             document.getElementById("weekly-goal").value
         );
@@ -413,7 +505,7 @@ async function saveWeeklyGoal() {
                 method: "PUT",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
+                    ...getCsrfHeaders()
                 },
                 body: JSON.stringify({
                     weekly_goal: weeklyGoal
@@ -637,6 +729,12 @@ function displayCalendarWorkouts(workouts) {
             team.textContent = `Team: ${workout.team_name}`;
             workoutItem.appendChild(team);
 
+            const assignmentTarget = document.createElement("p");
+            assignmentTarget.textContent = workout.assigned_athlete_name
+                ? `Assigned to: ${workout.assigned_athlete_name}`
+                : "Assigned to: Entire team";
+            workoutItem.appendChild(assignmentTarget);
+
             const target = document.createElement("p");
             target.textContent = `Target: ${workout.sets} sets × ${workout.reps} reps`;
             workoutItem.appendChild(target);
@@ -736,13 +834,6 @@ function renderMonthlyCalendar(workouts) {
 
 async function deleteWorkout(workoutId) {
 
-    const token =
-        localStorage.getItem("token");
-
-    if (!token) {
-        return;
-    }
-
     const confirmed =
         confirm(
             "Are you sure you want to delete this workout?"
@@ -760,8 +851,7 @@ async function deleteWorkout(workoutId) {
                 method: "DELETE",
 
                 headers: {
-                    "Authorization":
-                        `Bearer ${token}`
+                    ...getCsrfHeaders()
                 }
             }
         );
@@ -806,17 +896,6 @@ aiButton.addEventListener(
 
 async function getAIRecommendation() {
 
-    const token =
-        localStorage.getItem("token");
-
-    if (!token) {
-
-        aiResult.innerHTML =
-            "<p>Please log in first.</p>";
-
-        return;
-    }
-
     aiResult.innerHTML =
         "<p>Analyzing your workouts...</p>";
 
@@ -826,8 +905,7 @@ async function getAIRecommendation() {
             `${API_URL}/ai/recommendation/mock`,
             {
                 headers: {
-                    "Authorization":
-                        `Bearer ${token}`
+                    "Accept": "application/json"
                 }
             }
         );
@@ -932,17 +1010,6 @@ async function addWorkout() {
         return;
     }
 
-    const token =
-        localStorage.getItem("token");
-
-    if (!token) {
-
-        workoutMessage.textContent =
-            "Please log in first.";
-
-        return;
-    }
-
     // Check if we are editing an existing workout
     const editingId =
         document.getElementById(
@@ -964,9 +1031,7 @@ async function addWorkout() {
                     headers: {
                         "Content-Type":
                             "application/json",
-
-                        "Authorization":
-                            `Bearer ${token}`
+                        ...getCsrfHeaders()
                     },
 
                     body: JSON.stringify({
@@ -990,9 +1055,7 @@ async function addWorkout() {
                     headers: {
                         "Content-Type":
                             "application/json",
-
-                        "Authorization":
-                            `Bearer ${token}`
+                        ...getCsrfHeaders()
                     },
 
                     body: JSON.stringify({
@@ -1079,14 +1142,6 @@ async function addWorkout() {
 
 window.editWorkout = async function(workoutId) {
 
-    const token =
-        localStorage.getItem("token");
-
-    if (!token) {
-        alert("Please log in first.");
-        return;
-    }
-
     try {
 
         // Get the workout information
@@ -1094,8 +1149,7 @@ window.editWorkout = async function(workoutId) {
             `${API_URL}/workouts/history`,
             {
                 headers: {
-                    "Authorization":
-                        `Bearer ${token}`
+                    "Accept": "application/json"
                 }
             }
         );
@@ -1330,14 +1384,10 @@ document.getElementById("save-weekly-goal")
 
 async function loadCoachDashboard() {
 
-    const token = localStorage.getItem("token");
-
     const response = await fetch(
         `${API_URL}/teams`,
         {
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
+            credentials: "same-origin"
         }
     );
 
@@ -1346,6 +1396,7 @@ async function loadCoachDashboard() {
     }
 
     const teams = await response.json();
+    window.coachTeams = teams;
 
     const teamsContainer =
         document.getElementById("coach-teams");
@@ -1372,7 +1423,8 @@ async function loadCoachDashboard() {
         teamCard.appendChild(athleteCount);
 
         const members = document.createElement("p");
-        members.textContent = `Members: ${team.athletes.join(", ")}`;
+        members.textContent = `Members: ${team.members
+            .map(member => member.username).join(", ")}`;
         teamCard.appendChild(members);
 
         const viewButton = document.createElement("button");
@@ -1388,14 +1440,10 @@ async function loadCoachDashboard() {
 
 async function viewTeam(teamId) {
 
-    const token = localStorage.getItem("token");
-
     const response = await fetch(
         `${API_URL}/teams/${teamId}/workouts`,
         {
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
+            credentials: "same-origin"
         }
     );
 
@@ -1437,10 +1485,26 @@ async function viewTeam(teamId) {
             <textarea id="workout-notes"
                 placeholder="Workout notes (optional)"></textarea>
 
+            <label for="workout-assignee">Assign to</label>
+            <select id="workout-assignee">
+                <option value="">Entire team</option>
+            </select>
+
             <button type="submit">Assign Workout</button>
 
         </form>
     `;
+
+    const selectedTeam = (window.coachTeams || []).find(
+        team => Number(team.id) === Number(teamId)
+    );
+    const assigneeSelect = document.getElementById("workout-assignee");
+    (selectedTeam?.members || []).forEach(member => {
+        const option = document.createElement("option");
+        option.value = String(member.id);
+        option.textContent = member.username;
+        assigneeSelect.appendChild(option);
+    });
 
 const dateInput = document.getElementById("coach-workout-date");
 
@@ -1485,7 +1549,10 @@ console.log("Date after defaulting:", dateInput.value);
             reps: Number(document.getElementById("workout-reps").value),
             target_weight: Number(document.getElementById("workout-weight").value),
             scheduled_date: workoutDate,
-            notes: document.getElementById("workout-notes").value
+            notes: document.getElementById("workout-notes").value,
+            athlete_id: document.getElementById("workout-assignee").value
+                ? Number(document.getElementById("workout-assignee").value)
+                : null
         };
 
         const assignResponse = await fetch(
@@ -1494,7 +1561,7 @@ console.log("Date after defaulting:", dateInput.value);
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
+                    ...getCsrfHeaders()
                 },
                 body: JSON.stringify(workoutData)
             }
@@ -1538,6 +1605,12 @@ console.log("Date after defaulting:", dateInput.value);
         target.textContent = `Target: ${workout.sets} sets x ${workout.reps} reps`;
         workoutCard.appendChild(target);
 
+        const assignmentTarget = document.createElement("p");
+        assignmentTarget.textContent = workout.assigned_athlete_name
+            ? `Assigned to: ${workout.assigned_athlete_name}`
+            : "Assigned to: Entire team";
+        workoutCard.appendChild(assignmentTarget);
+
         const scheduledDate = document.createElement("p");
         scheduledDate.textContent = `Scheduled Date: ${workout.scheduled_date}`;
         workoutCard.appendChild(scheduledDate);
@@ -1575,7 +1648,7 @@ console.log("Date after defaulting:", dateInput.value);
             {
                 method: "DELETE",
                 headers: {
-                    "Authorization": `Bearer ${token}`
+                    ...getCsrfHeaders()
             }
         }
     );
@@ -1595,9 +1668,7 @@ workoutCard.appendChild(deleteButton);
         const completionResponse = await fetch(
             `${API_URL}/team-workouts/${workout.id}/completions`,
             {
-                headers: {
-                    "Authorization": `Bearer ${token}`
-                }
+                credentials: "same-origin"
             }
         );
 
@@ -1639,14 +1710,10 @@ workoutCard.appendChild(deleteButton);
 
 async function loadTeamStrengthProgress(teamId) {
 
-    const token = localStorage.getItem("token");
-
     const response = await fetch(
         `${API_URL}/teams/${teamId}/strength-progress`,
         {
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
+            credentials: "same-origin"
         }
     );
 
@@ -1803,9 +1870,7 @@ async function loadTeamStrengthProgress(teamId) {
     const historyResponse = await fetch(
         `${API_URL}/teams/${teamId}/strength-history`,
         {
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
+            credentials: "same-origin"
         }
     );
 
@@ -1829,12 +1894,6 @@ async function loadTeamStrengthProgress(teamId) {
         )
     ];
 
-    const exercises = [
-        ...new Set(
-            historyData.strength_history.map(item => item.exercise)
-        )
-    ];
-
     athletes.forEach(athlete => {
         const option = document.createElement("option");
         option.value = athlete;
@@ -1842,38 +1901,62 @@ async function loadTeamStrengthProgress(teamId) {
         athleteSelect.appendChild(option);
     });
 
-    exercises.forEach(exercise => {
-        const option = document.createElement("option");
-        option.value = exercise;
-        option.textContent = exercise;
-        exerciseSelect.appendChild(option);
-    });
+    function updateStrengthExerciseOptions() {
+        const selectedAthlete = athleteSelect.value;
+        const athleteHistory = historyData.strength_history.filter(
+            item => item.athlete === selectedAthlete
+        );
+        const exercises = [...new Set(
+            athleteHistory.map(item => item.exercise)
+        )];
 
-        function updateStrengthChart() {
+        exerciseSelect.replaceChildren();
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Select an exercise";
+        exerciseSelect.appendChild(placeholder);
 
-            const selectedAthlete = athleteSelect.value;
-            const selectedExercise = exerciseSelect.value;
+        exercises.forEach(exercise => {
+            const option = document.createElement("option");
+            option.value = exercise;
+            option.textContent = exercise;
+            exerciseSelect.appendChild(option);
+        });
 
-            const filteredHistory = historyData.strength_history.filter(
-                item =>
-                    item.athlete === selectedAthlete &&
-                    item.exercise === selectedExercise
-            );
+        exerciseSelect.value = exercises[0] || "";
+        updateStrengthChart();
+    }
 
-            const chartLabels = filteredHistory.map(item =>
-                new Date(item.date).toLocaleDateString()
-            );
+    function updateStrengthChart() {
 
-            const chartWeights = filteredHistory.map(item => item.weight);
+        const selectedAthlete = athleteSelect.value;
+        const selectedExercise = exerciseSelect.value;
 
-            const chartCanvas =
-                document.getElementById("strength-progression-chart");
+        const filteredHistory = historyData.strength_history.filter(
+            item =>
+                item.athlete === selectedAthlete &&
+                item.exercise === selectedExercise
+        );
 
-            if (strengthProgressionChart) {
-                strengthProgressionChart.destroy();
-            }
+        const chartLabels = filteredHistory.map(item =>
+            new Date(item.date).toLocaleDateString()
+        );
 
-            strengthProgressionChart = new Chart(chartCanvas, {
+        const chartWeights = filteredHistory.map(item => item.weight);
+
+        const chartCanvas =
+            document.getElementById("strength-progression-chart");
+
+        if (strengthProgressionChart) {
+            strengthProgressionChart.destroy();
+            strengthProgressionChart = null;
+        }
+
+        if (!selectedAthlete || !selectedExercise || filteredHistory.length === 0) {
+            return;
+        }
+
+        strengthProgressionChart = new Chart(chartCanvas, {
                 type: "line",
 
                 data: {
@@ -1907,26 +1990,24 @@ async function loadTeamStrengthProgress(teamId) {
                         }
                     }
                 }
-            });
-        }
+        });
+    }
 
-        athleteSelect.addEventListener("change", updateStrengthChart);
-        exerciseSelect.addEventListener("change", updateStrengthChart);
+    athleteSelect.addEventListener("change", updateStrengthExerciseOptions);
+    exerciseSelect.addEventListener("change", updateStrengthChart);
 
-        if (athletes.length > 0 && exercises.length > 0) {
-            athleteSelect.value = athletes[0];
-            exerciseSelect.value = exercises[0];
-
-            updateStrengthChart();
+    if (athletes.length > 0) {
+        athleteSelect.value = athletes[0];
+        updateStrengthExerciseOptions();
+    } else {
+        updateStrengthChart();
         }
 
             // Load athlete consistency
             const consistencyResponse = await fetch(
                 `${API_URL}/teams/${teamId}/athlete-consistency`,
                 {
-                    headers: {
-                        "Authorization": `Bearer ${token}`
-                }
+                    credentials: "same-origin"
             }
         );
 
@@ -2040,9 +2121,7 @@ consistencyList.appendChild(athleteCard);
 const volumeResponse = await fetch(
     `${API_URL}/teams/${teamId}/training-volume`,
     {
-        headers: {
-            "Authorization": `Bearer ${token}`
-        }
+        credentials: "same-origin"
     }
 );
 
