@@ -457,7 +457,7 @@ class WorkoutResponse(BaseModel):
 
 @app.get("/")
 def home():
-    return {"message": "AI Fitness Tracker API is running!"}
+    return FileResponse("frontend/index.html")
 
 @app.get("/workouts", response_model=list[WorkoutResponse])
 def get_all_workouts(
