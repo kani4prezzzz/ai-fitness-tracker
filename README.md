@@ -80,26 +80,38 @@ A full-stack fitness tracking application built to help athletes record workouts
 
    Configure `APP_ORIGIN` to the exact origin used to open the frontend, including scheme, hostname, and port. The local default is `http://127.0.0.1:8000`. Use `APP_ENV=development` and `COOKIE_SECURE=false` for the local HTTP server. For production, set `APP_ENV=production`, use an HTTPS `APP_ORIGIN`, and set `COOKIE_SECURE=true`. The server refuses to start in production if `COOKIE_SECURE` is missing, false, or not exactly `true`.
 
-5. Create a PostgreSQL database named `fitness_tracker` and configure the database connection in `database.py` if your local PostgreSQL setup differs.
+5. Create a PostgreSQL database and set `DATABASE_URL` in `.env` to its connection URL.
 
-### Updating an existing database
+### Database migrations
 
-The project does not currently use Alembic or another migration framework. Apply the PostgreSQL migrations in order to an existing database before starting the updated application:
+The project uses Alembic for schema changes. Application startup does not create or alter tables. For a new, empty PostgreSQL database, run the complete migration chain before starting FastAPI.
 
-```bash
-psql "$PGDATABASE_URL" -f migrations/001_add_assigned_athlete_id.sql
-psql "$PGDATABASE_URL" -f migrations/002_prevent_duplicate_completions.sql
-```
+For an existing database, the first revision validates the six-table legacy schema before proceeding. It refuses partial or unexpected schemas. The next revisions verify or add the individual-assignment column and completion uniqueness constraint, then reconcile the verified ORM differences: widening `users.password_hash` from 225 to 255 characters and adding the missing `workouts.user_id` foreign key after an orphan check. Duplicate completion rows or workout orphans stop migration without deleting or reassigning data.
 
-Set `PGDATABASE_URL` to a PostgreSQL URL accepted by `psql` (for example, `postgresql://user:password@localhost/fitness_tracker`). Migration 001 adds a nullable foreign key and index; existing workout rows remain team-wide because their new target is `NULL`. Migration 002 checks for existing duplicate `(team_workout_id, user_id)` completions before adding the unique constraint. If duplicates exist, it reports the pairs and stops without deleting records; resolve those records manually, then rerun the migration. Fresh databases created from the SQLAlchemy models include both schema changes.
+Alembic requires `ALEMBIC_TARGET_DATABASE` to equal the database name in `DATABASE_URL`; this is a deliberate target check. Keep credentials in `.env`, a service definition, or another protected environment mechanism, never in a command argument. After reviewing the target and backup, set the target name and run the upgrade:
 
-6. Start the application:
+   ```bash
+   export ALEMBIC_TARGET_DATABASE=fitness_tracker
+   alembic upgrade head
+   ```
+
+Do not use `alembic stamp`: the baseline performs schema validation and the existing legacy migration results are checked by their revisions.
+
+The SQL files `migrations/001_add_assigned_athlete_id.sql` and `migrations/002_prevent_duplicate_completions.sql` are retained as the original migration record. Apply future changes through Alembic so migration history and schema checks stay together.
+
+6. Run the schema migrations against the explicitly selected database:
+
+   ```bash
+   alembic upgrade head
+   ```
+
+7. Start the application:
 
    ```bash
    uvicorn main:app --reload
    ```
 
-7. Open the dashboard in your browser:
+8. Open the dashboard in your browser:
 
    http://127.0.0.1:8000/frontend/index.html
 
@@ -109,13 +121,19 @@ Set `PGDATABASE_URL` to a PostgreSQL URL accepted by `psql` (for example, `postg
 
 ## Running Tests
 
-Run the automated test suite with:
+Run the SQLite-backed automated test suite with:
 
 ```bash
 python -m pytest -v
 ```
 
-The project currently has **37 automated tests** covering authentication, CSRF protection, production configuration, team workflows, individual athlete assignments, and input validation.
+The project has **40 automated tests**: 38 SQLite-backed tests covering authentication, CSRF protection, production configuration, team workflows, individual athlete assignments, input validation, and fresh legacy-baseline creation, plus 2 opt-in PostgreSQL migration rehearsal tests.
+
+The PostgreSQL migration tests are deliberately restricted to `fitness_tracker_restore_test`. They read the URL from `.env`, replace only its database name with the restore-test database, verify all 26 legacy rows and values, run Alembic twice, and check the resulting schema against the ORM. Run them only when the verified restore-test database is available and designated for rehearsal:
+
+```bash
+RUN_POSTGRES_MIGRATION_TESTS=1 .venv/bin/python -m pytest -q tests/test_migrations_postgres.py
+```
 
 ## Security
 

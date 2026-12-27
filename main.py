@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 from pydantic import BaseModel, ConfigDict, Field
-from database import engine, Base, SessionLocal
+from database import SessionLocal
 import models
 from passlib.context import CryptContext
 from fastapi.security import OAuth2PasswordRequestForm
@@ -208,8 +208,6 @@ async def validate_origin_and_csrf(request: Request, call_next):
                 )
 
     return await call_next(request)
-
-Base.metadata.create_all(bind=engine)
 
 def get_db():
     db = SessionLocal()

@@ -1,4 +1,13 @@
-from sqlalchemy import String, Integer, Float, ForeignKey, DateTime, Date, UniqueConstraint
+from sqlalchemy import (
+    String,
+    Integer,
+    Float,
+    ForeignKey,
+    DateTime,
+    Date,
+    UniqueConstraint,
+    text,
+)
 from datetime import date, datetime, timezone 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -22,6 +31,7 @@ class Workout(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
         nullable=False
     )
 
@@ -46,6 +56,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(
         String(20),
         default="athlete",
+        server_default=text("'athlete'"),
         nullable=False
     )
 
@@ -57,6 +68,7 @@ class User(Base):
     weekly_goal: Mapped[int] = mapped_column(
     Integer,
     default=4,
+    server_default=text("4"),
     nullable=False
     )
 
@@ -71,7 +83,8 @@ class User(Base):
 class Team(Base):
     __tablename__ = "teams"
 
-    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    # The PostgreSQL primary-key index already serves id lookups.
+    id: Mapped[int] = mapped_column(primary_key=True)
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)
 
@@ -156,6 +169,7 @@ class TeamWorkout(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
         nullable=False
     )
 
@@ -200,5 +214,6 @@ class WorkoutCompletion(Base):
     completed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
         nullable=False
     )
