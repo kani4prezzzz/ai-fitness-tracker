@@ -1,3 +1,4 @@
+import re
 from sqlalchemy import (
     String,
     Integer,
@@ -5,11 +6,12 @@ from sqlalchemy import (
     ForeignKey,
     DateTime,
     Date,
+    CheckConstraint,
     UniqueConstraint,
     text,
 )
 from datetime import date, datetime, timezone 
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from database import Base
 
@@ -79,6 +81,135 @@ class User(Base):
     teams: Mapped[list["Team"]] = relationship(
         back_populates="coach"
     )
+    organization_memberships: Mapped[list["OrganizationMembership"]] = relationship(
+        back_populates="user"
+    )
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_organizations_slug"),
+        CheckConstraint(
+            "status IN ('setup_pending', 'active')",
+            name="ck_organizations_status",
+        ),
+        CheckConstraint(
+            "slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'",
+            name="ck_organizations_slug_format",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "length(slug) > 0 "
+            "AND slug NOT GLOB '*[^a-z0-9-]*' "
+            "AND slug GLOB '[a-z0-9]*' "
+            "AND slug GLOB '*[a-z0-9]' "
+            "AND instr(slug, '--') = 0",
+            name="ck_organizations_slug_format",
+        ).ddl_if(dialect="sqlite"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="setup_pending",
+        server_default=text("'setup_pending'"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    memberships: Mapped[list["OrganizationMembership"]] = relationship(
+        back_populates="organization"
+    )
+    teams: Mapped[list["Team"]] = relationship(
+        back_populates="organization"
+    )
+
+    @validates("slug")
+    def validate_slug(self, _key: str, value: str) -> str:
+        if not isinstance(value, str) or re.fullmatch(
+            r"[a-z0-9]+(?:-[a-z0-9]+)*", value
+        ) is None:
+            raise ValueError(
+                "Organization slug must contain lowercase letters, numbers, "
+                "and single hyphens between alphanumeric segments."
+            )
+        return value
+
+
+class OrganizationMembership(Base):
+    __tablename__ = "organization_memberships"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "organization_id",
+            name="uq_organization_memberships_user_organization",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'active', 'suspended', 'ended')",
+            name="ck_organization_memberships_status",
+        ),
+        CheckConstraint(
+            "effective_end_date IS NULL OR effective_start_date IS NULL "
+            "OR effective_end_date >= effective_start_date",
+            name="ck_organization_memberships_effective_dates",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="pending",
+        server_default=text("'pending'"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    effective_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    user: Mapped["User"] = relationship(
+        back_populates="organization_memberships"
+    )
+    organization: Mapped["Organization"] = relationship(
+        back_populates="memberships"
+    )
 
 class Team(Base):
     __tablename__ = "teams"
@@ -97,7 +228,15 @@ class Team(Base):
         ForeignKey("users.id"),
         nullable=False
     )
+    organization_id: Mapped[int | None] = mapped_column(
+        ForeignKey("organizations.id"),
+        nullable=True,
+        index=True,
+    )
     coach: Mapped["User"] = relationship(
+        back_populates="teams"
+    )
+    organization: Mapped["Organization | None"] = relationship(
         back_populates="teams"
     )
 
