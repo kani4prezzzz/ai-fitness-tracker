@@ -15,7 +15,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_url = os.getenv("DATABASE_URL", DATABASE_URL)
+database_url = os.getenv(
+    "ALEMBIC_DATABASE_URL",
+    os.getenv("DATABASE_URL", DATABASE_URL),
+)
 expected_database = os.getenv("ALEMBIC_TARGET_DATABASE")
 if not expected_database:
     raise RuntimeError(
@@ -25,7 +28,7 @@ if not expected_database:
 actual_database = make_url(database_url).database
 if actual_database != expected_database:
     raise RuntimeError(
-        "DATABASE_URL database does not match ALEMBIC_TARGET_DATABASE."
+        "Selected Alembic database URL does not match ALEMBIC_TARGET_DATABASE."
     )
 
 # Keep connection strings and credentials out of alembic.ini and logs.

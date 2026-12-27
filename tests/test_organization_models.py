@@ -1,5 +1,6 @@
 import importlib.util
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 
@@ -37,6 +38,12 @@ BACKFILL_SPEC = importlib.util.spec_from_file_location(
 )
 semo_backfill_migration = importlib.util.module_from_spec(BACKFILL_SPEC)
 BACKFILL_SPEC.loader.exec_module(semo_backfill_migration)
+AUTHORIZATION_PATH = ROOT / "alembic" / "versions" / "0007_organization_authorization_foundation.py"
+AUTHORIZATION_SPEC = importlib.util.spec_from_file_location(
+    "organization_authorization_foundation_migration", AUTHORIZATION_PATH
+)
+authorization_migration = importlib.util.module_from_spec(AUTHORIZATION_SPEC)
+AUTHORIZATION_SPEC.loader.exec_module(authorization_migration)
 
 
 @pytest.fixture
@@ -765,6 +772,633 @@ def test_migrated_sqlite_schema_rejects_invalid_membership_foreign_key():
                     "WHERE user_id=999999"
                 )
             ).scalar_one() == 0
+    finally:
+        engine.dispose()
+
+
+def _phase2b_sqlite_engine(start_date="2025-02-03", end_date="2025-02-04"):
+    engine = _semo_backfill_sqlite_engine()
+    with engine.begin() as connection:
+        _run_migration(connection, organization_migration.upgrade)
+    with engine.begin() as connection:
+        _apply_semo_backfill(connection)
+        connection.execute(
+            text(
+                "UPDATE organization_memberships "
+                "SET effective_start_date=:start_date, effective_end_date=:end_date "
+                "WHERE user_id=2"
+            ),
+            {"start_date": start_date, "end_date": end_date},
+        )
+        connection.execute(
+            text(
+                "UPDATE organization_memberships "
+                "SET effective_start_date=NULL, effective_end_date=NULL "
+                "WHERE user_id=3"
+            )
+        )
+    with engine.begin() as connection:
+        _run_migration(connection, authorization_migration.upgrade)
+    return engine
+
+
+def test_authorization_foundation_migration_converts_dates_and_preserves_legacy_data():
+    engine = _semo_backfill_sqlite_engine()
+    try:
+        with engine.begin() as connection:
+            _run_migration(connection, organization_migration.upgrade)
+        with engine.begin() as connection:
+            _apply_semo_backfill(connection)
+            connection.execute(
+                text(
+                    "UPDATE organization_memberships "
+                    "SET effective_start_date='2025-02-03', "
+                    "effective_end_date='2025-02-04' WHERE user_id=2"
+                )
+            )
+            connection.execute(
+                text(
+                    "UPDATE organization_memberships "
+                    "SET effective_start_date=NULL, effective_end_date=NULL "
+                    "WHERE user_id=3"
+                )
+            )
+            legacy_before = _legacy_backfill_snapshot(connection)
+            membership_before = connection.execute(
+                text(
+                    "SELECT id,user_id,organization_id,status,effective_start_date,"
+                    "effective_end_date FROM organization_memberships ORDER BY id"
+                )
+            ).all()
+        with engine.begin() as connection:
+            _run_migration(connection, authorization_migration.upgrade)
+
+        with engine.connect() as connection:
+            converted = connection.execute(
+                text(
+                    "SELECT id,user_id,status,effective_start_date,effective_end_date,"
+                    "effective_start_at,effective_end_at "
+                    "FROM organization_memberships ORDER BY id"
+                )
+            ).all()
+            assert converted[1].status == "pending"
+            assert converted[1].effective_start_date == "2025-02-03"
+            assert converted[1].effective_end_date == "2025-02-04"
+            assert converted[1].effective_start_at == "2025-02-03 00:00:00.000000"
+            assert converted[1].effective_end_at == "2025-02-04 23:59:59.999999"
+            assert converted[2].effective_start_at is None
+            assert converted[2].effective_end_at is None
+            assert [
+                (row.id, row.user_id, row.status, row.effective_start_date, row.effective_end_date)
+                for row in converted
+            ] == [
+                (row.id, row.user_id, row.status, row.effective_start_date, row.effective_end_date)
+                for row in membership_before
+            ]
+            assert _legacy_backfill_snapshot(connection) == legacy_before
+            assert connection.execute(
+                text("SELECT count(*) FROM organization_membership_roles")
+            ).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT count(*) FROM team_staff_assignments")
+            ).scalar_one() == 0
+            assert connection.execute(
+                text("SELECT count(*) FROM authorization_audit_events")
+            ).scalar_one() == 0
+
+            inspector = inspect(connection)
+            assert {
+                column["name"] for column in inspector.get_columns("organization_memberships")
+            } >= {
+                "effective_start_date", "effective_end_date", "effective_start_at", "effective_end_at"
+            }
+            assert {
+                (fk["referred_table"], tuple(fk["constrained_columns"]))
+                for fk in inspector.get_foreign_keys("organization_membership_roles")
+            } >= {("organization_memberships", ("organization_id", "organization_membership_id"))}
+            assert len(inspector.get_indexes("organization_membership_roles")) == 2
+            assert len(inspector.get_indexes("team_staff_assignments")) == 3
+            role_checks = {
+                item["name"] for item in inspector.get_check_constraints("organization_membership_roles")
+            }
+            assert role_checks >= {
+                "ck_organization_membership_roles_role",
+                "ck_organization_membership_roles_status",
+                "ck_organization_membership_roles_effective_timestamps",
+                "ck_organization_membership_roles_lifecycle",
+            }
+            staff_checks = {
+                item["name"] for item in inspector.get_check_constraints("team_staff_assignments")
+            }
+            assert staff_checks >= {
+                "ck_team_staff_assignments_status",
+                "ck_team_staff_assignments_effective_timestamps",
+                "ck_team_staff_assignments_updated_after_created",
+                "ck_team_staff_assignments_ended_lifecycle",
+            }
+            assert {
+                (tuple(fk["constrained_columns"]), fk["referred_table"], tuple(fk["referred_columns"]))
+                for fk in inspector.get_foreign_keys("team_staff_assignments")
+            } >= {
+                (("organization_id", "organization_membership_id"), "organization_memberships", ("organization_id", "id")),
+                (("organization_id", "team_id"), "teams", ("organization_id", "id")),
+            }
+            assert {
+                fk["name"] for fk in inspector.get_foreign_keys("authorization_audit_events")
+            } >= {
+                "authorization_audit_events_organization_id_fkey",
+                "authorization_audit_events_actor_user_id_fkey",
+                "authorization_audit_events_target_user_id_fkey",
+                "authorization_audit_events_target_membership_org_fkey",
+                "authorization_audit_events_target_team_org_fkey",
+            }
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("column", "changed_value"),
+    [
+        ("effective_start_at", "2001-01-01 00:00:00.000000"),
+        ("effective_end_at", "2026-01-02 23:59:59.999999"),
+    ],
+)
+def test_authorization_downgrade_refuses_changed_utc_membership_boundaries(
+    column, changed_value
+):
+    engine = _phase2b_sqlite_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    f"UPDATE organization_memberships SET {column}=:changed_value "
+                    "WHERE user_id=2"
+                ),
+                {"changed_value": changed_value},
+            )
+            before_memberships = connection.execute(
+                text("SELECT * FROM organization_memberships ORDER BY id")
+            ).all()
+            before_legacy = _legacy_backfill_snapshot(connection)
+            before_organizations = connection.execute(
+                text("SELECT * FROM organizations ORDER BY id")
+            ).all()
+            before_teams = connection.execute(
+                text("SELECT * FROM teams ORDER BY id")
+            ).all()
+            before_tables = set(inspect(connection).get_table_names())
+            before_columns = {
+                item["name"] for item in inspect(connection).get_columns("organization_memberships")
+            }
+
+            with pytest.raises(RuntimeError, match="UTC membership boundaries have been changed"):
+                _run_migration(connection, authorization_migration.downgrade)
+
+            assert connection.execute(
+                text("SELECT * FROM organization_memberships ORDER BY id")
+            ).all() == before_memberships
+            assert _legacy_backfill_snapshot(connection) == before_legacy
+            assert connection.execute(
+                text("SELECT * FROM organizations ORDER BY id")
+            ).all() == before_organizations
+            assert connection.execute(
+                text("SELECT * FROM teams ORDER BY id")
+            ).all() == before_teams
+            assert set(inspect(connection).get_table_names()) == before_tables
+            assert {
+                item["name"] for item in inspect(connection).get_columns("organization_memberships")
+            } == before_columns
+            assert "effective_start_at" in before_columns
+            assert "effective_end_at" in before_columns
+    finally:
+        engine.dispose()
+
+
+def test_role_and_team_staff_constraints_in_model_schema(db_session):
+    coach = create_user(db_session, "phase2b-coach")
+    athlete = create_user(db_session, "phase2b-athlete")
+    organization = models.Organization(name="SEMO", slug="semo")
+    db_session.add(organization)
+    db_session.flush()
+    coach_membership = models.OrganizationMembership(
+        user_id=coach.id, organization_id=organization.id, status="active"
+    )
+    athlete_membership = models.OrganizationMembership(
+        user_id=athlete.id, organization_id=organization.id, status="active"
+    )
+    db_session.add_all([coach_membership, athlete_membership])
+    db_session.flush()
+    team = models.Team(
+        name="SEMO Track & Field",
+        invite_code="phase2b-team",
+        coach_id=coach.id,
+        organization_id=organization.id,
+    )
+    db_session.add(team)
+    db_session.flush()
+
+    coach_role = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=coach_membership.id,
+        role="coach",
+    )
+    owner_role = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=coach_membership.id,
+        role="owner",
+    )
+    db_session.add_all([coach_role, owner_role])
+    db_session.commit()
+
+    duplicate_coach_role = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=coach_membership.id,
+        role="coach",
+    )
+    db_session.add(duplicate_coach_role)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+    duplicate_owner = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=athlete_membership.id,
+        role="owner",
+    )
+    db_session.add(duplicate_owner)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    revoked_at = datetime.now(timezone.utc)
+    revoked_owner_history = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=athlete_membership.id,
+        role="owner",
+        status="revoked",
+        granted_at=revoked_at,
+        revoked_at=revoked_at,
+    )
+    db_session.add(revoked_owner_history)
+    ended_at = datetime.now(timezone.utc)
+    ended_owner_history = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=athlete_membership.id,
+        role="owner",
+        status="ended",
+        granted_at=ended_at,
+        ended_at=ended_at,
+    )
+    db_session.add(ended_owner_history)
+    db_session.commit()
+
+    second_organization = models.Organization(name="Georgia Tech", slug="georgia-tech")
+    db_session.add(second_organization)
+    db_session.flush()
+    second_membership = models.OrganizationMembership(
+        user_id=athlete.id,
+        organization_id=second_organization.id,
+        status="active",
+    )
+    db_session.add(second_membership)
+    db_session.flush()
+    db_session.commit()
+    wrong_organization_role = models.OrganizationMembershipRole(
+        organization_id=organization.id,
+        organization_membership_id=second_membership.id,
+        role="coach",
+    )
+    db_session.add(wrong_organization_role)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+    second_team = models.Team(
+        name="Georgia Tech Track",
+        invite_code="phase2b-second-team",
+        coach_id=coach.id,
+        organization_id=second_organization.id,
+    )
+    db_session.add(second_team)
+    db_session.commit()
+
+    first_staff = models.TeamStaffAssignment(
+        organization_id=organization.id,
+        organization_membership_id=coach_membership.id,
+        team_id=team.id,
+        status="active",
+    )
+    second_staff = models.TeamStaffAssignment(
+        organization_id=organization.id,
+        organization_membership_id=athlete_membership.id,
+        team_id=team.id,
+        status="active",
+    )
+    db_session.add_all([first_staff, second_staff])
+    db_session.commit()
+    assert db_session.query(models.TeamStaffAssignment).count() == 2
+
+    invalid_cross_org_staff = models.TeamStaffAssignment(
+        organization_id=organization.id + 1,
+        organization_membership_id=coach_membership.id,
+        team_id=team.id,
+        status="active",
+    )
+    db_session.add(invalid_cross_org_staff)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    mismatched_membership_staff = models.TeamStaffAssignment(
+        organization_id=organization.id,
+        organization_membership_id=second_membership.id,
+        team_id=team.id,
+        status="active",
+    )
+    db_session.add(mismatched_membership_staff)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    mismatched_team_staff = models.TeamStaffAssignment(
+        organization_id=organization.id,
+        organization_membership_id=coach_membership.id,
+        team_id=second_team.id,
+        status="active",
+    )
+    db_session.add(mismatched_team_staff)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+
+def test_migrated_sqlite_schema_rejects_cross_organization_role_and_staff_references():
+    engine = _phase2b_sqlite_engine()
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+            with connection.begin():
+                assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+                connection.execute(
+                    text(
+                        "INSERT INTO organizations "
+                        "(id,name,slug,status,created_at,updated_at) "
+                        "VALUES (2,'Georgia Tech','georgia-tech','setup_pending',"
+                        "CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO organization_memberships "
+                        "(id,user_id,organization_id,status,created_at,updated_at) "
+                        "VALUES (5,1,2,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO teams "
+                        "(id,name,invite_code,coach_id,organization_id) "
+                        "VALUES (2,'Georgia Tech Track','phase2b-cross-team',1,2)"
+                    )
+                )
+
+                connection.execute(
+                    text(
+                        "INSERT INTO organization_membership_roles "
+                        "(organization_id,organization_membership_id,role,status,granted_at) "
+                        "VALUES (1,1,'coach','active',CURRENT_TIMESTAMP)"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO organization_membership_roles "
+                        "(organization_id,organization_membership_id,role,status,granted_at) "
+                        "VALUES (1,1,'assistant_coach','active',CURRENT_TIMESTAMP)"
+                    )
+                )
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        text(
+                            "INSERT INTO organization_membership_roles "
+                            "(organization_id,organization_membership_id,role,status,granted_at) "
+                            "VALUES (1,1,'coach','active',CURRENT_TIMESTAMP)"
+                        )
+                    )
+                connection.execute(
+                    text(
+                        "INSERT INTO organization_membership_roles "
+                        "(organization_id,organization_membership_id,role,status,granted_at,revoked_at) "
+                        "VALUES (1,1,'coach','revoked',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO organization_membership_roles "
+                        "(organization_id,organization_membership_id,role,status,granted_at) "
+                        "VALUES (1,1,'owner','active',CURRENT_TIMESTAMP)"
+                    )
+                )
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        text(
+                            "INSERT INTO organization_membership_roles "
+                            "(organization_id,organization_membership_id,role,status,granted_at) "
+                            "VALUES (1,2,'owner','active',CURRENT_TIMESTAMP)"
+                        )
+                    )
+
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        text(
+                            "INSERT INTO organization_membership_roles "
+                            "(organization_id,organization_membership_id,role,status,granted_at) "
+                            "VALUES (1,5,'coach','active',CURRENT_TIMESTAMP)"
+                        )
+                    )
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        text(
+                            "INSERT INTO team_staff_assignments "
+                            "(organization_id,organization_membership_id,team_id,status,"
+                            "created_at,updated_at) "
+                            "VALUES (1,5,1,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                        )
+                    )
+                with pytest.raises(IntegrityError):
+                    connection.execute(
+                        text(
+                            "INSERT INTO team_staff_assignments "
+                            "(organization_id,organization_membership_id,team_id,status,"
+                            "created_at,updated_at) "
+                            "VALUES (1,1,2,'active',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+                        )
+                    )
+
+                assert connection.execute(
+                    text("SELECT count(*) FROM organization_membership_roles")
+                ).scalar_one() == 4
+                assert connection.execute(
+                    text("SELECT count(*) FROM team_staff_assignments")
+                ).scalar_one() == 0
+    finally:
+        engine.dispose()
+
+def test_authorization_schema_model_defaults_and_uniqueness():
+    engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        with Session(engine) as session:
+            user = create_user(session, "foundation-user")
+            organization = models.Organization(name="SEMO", slug="semo")
+            session.add(organization)
+            session.flush()
+            membership = models.OrganizationMembership(
+                user_id=user.id, organization_id=organization.id, status="active"
+            )
+            session.add(membership)
+            session.flush()
+            team = models.Team(
+                name="SEMO Track & Field",
+                invite_code="foundation-team",
+                coach_id=user.id,
+                organization_id=organization.id,
+            )
+            session.add(team)
+            session.flush()
+
+            assignment = models.TeamStaffAssignment(
+                organization_id=organization.id,
+                organization_membership_id=membership.id,
+                team_id=team.id,
+                status="active",
+            )
+            session.add(assignment)
+            session.flush()
+            assert assignment.can_view_private_coach_notes is False
+            assert assignment.can_verify_performance_records is False
+
+            session.add(
+                models.TeamStaffAssignment(
+                    organization_id=organization.id,
+                    organization_membership_id=membership.id,
+                    team_id=team.id,
+                    status="active",
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.flush()
+            session.rollback()
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_authorization_audit_rows_are_append_only_in_migrated_sqlite_schema():
+    engine = _phase2b_sqlite_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO authorization_audit_events "
+                     "(organization_id,event_type,occurred_at) "
+                     "VALUES (1,'membership.created',CURRENT_TIMESTAMP)")
+            )
+            with pytest.raises(IntegrityError):
+                connection.execute(
+                    text("UPDATE authorization_audit_events SET event_type='changed' WHERE id=1")
+                )
+            with pytest.raises(IntegrityError):
+                connection.execute(text("DELETE FROM authorization_audit_events WHERE id=1"))
+            assert connection.execute(
+                text("SELECT event_type FROM authorization_audit_events WHERE id=1")
+            ).scalar_one() == "membership.created"
+    finally:
+        engine.dispose()
+
+
+def test_authorization_audit_model_rejects_orm_edits_and_deletes(db_session):
+    user = create_user(db_session, "audit-model-user")
+    organization = models.Organization(name="SEMO", slug="semo")
+    db_session.add(organization)
+    db_session.flush()
+    audit_event = models.AuthorizationAuditEvent(
+        organization_id=organization.id,
+        actor_user_id=user.id,
+        event_type="membership.created",
+    )
+    db_session.add(audit_event)
+    db_session.commit()
+
+    audit_event.event_type = "membership.changed"
+    with pytest.raises(ValueError, match="append-only"):
+        db_session.commit()
+    db_session.rollback()
+
+    audit_event = db_session.get(models.AuthorizationAuditEvent, audit_event.id)
+    db_session.delete(audit_event)
+    with pytest.raises(ValueError, match="append-only"):
+        db_session.commit()
+    db_session.rollback()
+    assert db_session.query(models.AuthorizationAuditEvent).count() == 1
+
+
+def test_authorization_migration_downgrade_refuses_to_remove_audit_history():
+    engine = _phase2b_sqlite_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO authorization_audit_events "
+                    "(organization_id,event_type,occurred_at) "
+                    "VALUES (1,'membership.created',CURRENT_TIMESTAMP)"
+                )
+            )
+            with pytest.raises(RuntimeError, match="audit data exists"):
+                _run_migration(connection, authorization_migration.downgrade)
+            assert "effective_start_at" in {
+                column["name"]
+                for column in inspect(connection).get_columns("organization_memberships")
+            }
+            assert connection.execute(
+                text("SELECT count(*) FROM authorization_audit_events")
+            ).scalar_one() == 1
+    finally:
+        engine.dispose()
+
+
+def test_authorization_migration_downgrade_preserves_legacy_membership_dates():
+    engine = _semo_backfill_sqlite_engine()
+    try:
+        with engine.begin() as connection:
+            _run_migration(connection, organization_migration.upgrade)
+        with engine.begin() as connection:
+            _apply_semo_backfill(connection)
+            connection.execute(
+                text(
+                    "UPDATE organization_memberships SET effective_start_date='2025-03-01', "
+                    "effective_end_date='2025-03-31' WHERE user_id=2"
+                )
+            )
+        with engine.begin() as connection:
+            _run_migration(connection, authorization_migration.upgrade)
+        with engine.begin() as connection:
+            _run_migration(connection, authorization_migration.downgrade)
+            assert connection.execute(
+                text(
+                    "SELECT effective_start_date,effective_end_date,status "
+                    "FROM organization_memberships WHERE user_id=2"
+                )
+            ).one() == ("2025-03-01", "2025-03-31", "pending")
+            assert "effective_start_at" not in {
+                column["name"]
+                for column in inspect(connection).get_columns("organization_memberships")
+            }
+            assert connection.execute(
+                text("SELECT count(*) FROM team_members")
+            ).scalar_one() == 3
     finally:
         engine.dispose()
 

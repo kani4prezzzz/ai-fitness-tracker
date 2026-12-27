@@ -13,6 +13,7 @@ import sys
 from dotenv import dotenv_values
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 import pytest
 
 
@@ -61,6 +62,7 @@ def _snapshot(engine):
 
 def _run_alembic(url, *arguments):
     environment = os.environ.copy()
+    environment.pop("ALEMBIC_DATABASE_URL", None)
     environment["DATABASE_URL"] = url.render_as_string(hide_password=False)
     environment["ALEMBIC_TARGET_DATABASE"] = RESTORE_DATABASE
     result = subprocess.run(
@@ -120,4 +122,73 @@ def test_postgres_upgrade_is_idempotent_and_matches_orm(
         version = connection.execute(
             text("SELECT version_num FROM public.alembic_version")
         ).scalar_one()
-    assert version == "m1_004"
+    assert version == "m2b1_001"
+
+
+def test_postgres_audit_events_reject_update_delete_and_truncate(
+    migrated_restore_database,
+):
+    engine, _before = migrated_restore_database
+    with engine.connect() as connection:
+        outer_transaction = connection.begin()
+        try:
+            organization_id = connection.execute(
+                text(
+                    "SELECT id FROM public.organizations "
+                    "WHERE slug = 'semo'"
+                )
+            ).scalar_one()
+            audit_id = connection.execute(
+                text(
+                    "INSERT INTO public.authorization_audit_events "
+                    "(organization_id, event_type) "
+                    "VALUES (:organization_id, 'migration.audit_immutability_test') "
+                    "RETURNING id"
+                ),
+                {"organization_id": organization_id},
+            ).scalar_one()
+
+            rejected_operations = (
+                (
+                    text(
+                        "UPDATE public.authorization_audit_events "
+                        "SET event_type = 'changed' WHERE id = :audit_id"
+                    ),
+                    {"audit_id": audit_id},
+                ),
+                (
+                    text(
+                        "DELETE FROM public.authorization_audit_events "
+                        "WHERE id = :audit_id"
+                    ),
+                    {"audit_id": audit_id},
+                ),
+                (text("TRUNCATE TABLE public.authorization_audit_events"), None),
+            )
+            for statement, parameters in rejected_operations:
+                with pytest.raises(DBAPIError):
+                    with connection.begin_nested():
+                        if parameters is not None:
+                            connection.execute(statement, parameters)
+                        else:
+                            connection.execute(statement)
+
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM public.authorization_audit_events "
+                    "WHERE id = :audit_id"
+                ),
+                {"audit_id": audit_id},
+            ).scalar_one() == 1
+        finally:
+            if outer_transaction.is_active:
+                outer_transaction.rollback()
+
+        with connection.begin():
+            assert connection.execute(
+                text(
+                    "SELECT count(*) FROM public.authorization_audit_events "
+                    "WHERE id = :audit_id"
+                ),
+                {"audit_id": audit_id},
+            ).scalar_one() == 0
