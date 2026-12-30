@@ -1,0 +1,200 @@
+"""Transactional management of non-owner organization role grants."""
+
+from datetime import datetime
+from contextlib import contextmanager
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+import models
+from services.authorization_audit import append_authorization_audit_event
+from services.organization_authorization import (
+    AuthorizationDenied,
+    Capability,
+    capture_authorization_time,
+    effective_window_contains,
+    require_capability,
+    resolve_organization_context,
+    _stored_utc,
+)
+
+STANDARD_ROLES = frozenset({"coach", "assistant_coach", "athlete", "read_only_staff"})
+
+
+@contextmanager
+def _operation(session):
+    # SQLite's legacy transaction mode may otherwise release a standalone
+    # savepoint as a commit. PostgreSQL already starts a real transaction.
+    connection = session.connection()
+    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN")
+    with session.begin_nested():
+        yield
+
+
+def _require_valid_owner(session, organization_id, at):
+    """Validate the sole stored active owner after locking the organization."""
+    owners = session.scalars(
+        select(models.OrganizationMembershipRole).where(
+            models.OrganizationMembershipRole.organization_id == organization_id,
+            models.OrganizationMembershipRole.role == "owner",
+            models.OrganizationMembershipRole.status == "active",
+        ).execution_options(populate_existing=True)
+    ).all()
+    if len(owners) != 1:
+        raise AuthorizationDenied("A valid organization owner is required.")
+    owner = owners[0]
+    membership = session.scalar(
+        select(models.OrganizationMembership).where(
+            models.OrganizationMembership.organization_id == organization_id,
+            models.OrganizationMembership.id == owner.organization_membership_id,
+        ).execution_options(populate_existing=True)
+    )
+    if membership is None or membership.status != "active":
+        raise AuthorizationDenied("A valid organization owner is required.")
+    for record in (owner, membership):
+        if (
+            record.effective_end_at is not None
+            or not effective_window_contains(record.effective_start_at, None, at)
+        ):
+            raise AuthorizationDenied("A valid organization owner is required.")
+
+
+def _lock_organization(session, organization_id):
+    organization = session.scalar(
+        select(models.Organization)
+        .where(models.Organization.id == organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if organization is None:
+        raise AuthorizationDenied("Organization access is not available.")
+    session.expire_all()
+
+
+def _authorize(session, organization_id, actor_user_id, role, at):
+    if role == "owner" or role not in STANDARD_ROLES | {"administrator"}:
+        raise AuthorizationDenied("This role cannot be managed by this operation.")
+    _require_valid_owner(session, organization_id, at)
+    context = resolve_organization_context(
+        session, user_id=actor_user_id, organization_id=organization_id, at=at
+    )
+    capability = (
+        Capability.ORGANIZATION_ROLES_MANAGE_ELEVATED
+        if role == "administrator"
+        else Capability.ORGANIZATION_ROLES_MANAGE_STANDARD
+    )
+    require_capability(context, capability)
+    return context
+
+
+def _membership(session, organization_id, membership_id, at):
+    membership = session.scalar(
+        select(models.OrganizationMembership).where(
+            models.OrganizationMembership.organization_id == organization_id,
+            models.OrganizationMembership.id == membership_id,
+        ).with_for_update().execution_options(populate_existing=True)
+    )
+    if membership is None or membership.status != "active" or not effective_window_contains(
+        membership.effective_start_at, membership.effective_end_at, at
+    ):
+        raise AuthorizationDenied("An active target membership is required.")
+    return membership
+
+
+def _audit(session, actor_user_id, membership, event_type, before, after):
+    append_authorization_audit_event(
+        session, organization_id=membership.organization_id, actor_user_id=actor_user_id,
+        target_user_id=membership.user_id, target_membership_id=membership.id,
+        event_type=event_type, before_data=before, after_data=after,
+    )
+
+
+def grant_organization_role(
+    session: Session, *, actor_user_id: int, organization_id: int,
+    target_membership_id: int, role: str,
+    effective_start_at: datetime | None = None,
+    effective_end_at: datetime | None = None, at: datetime | None = None,
+) -> models.OrganizationMembershipRole:
+    """Grant within a savepoint. The caller owns the transaction.
+
+    The optional decision time is for trusted internal tests only. Never accept
+    it from an untrusted API client.
+    """
+    start = capture_authorization_time(effective_start_at) if effective_start_at is not None else None
+    end = capture_authorization_time(effective_end_at) if effective_end_at is not None else None
+    if start is not None and end is not None and end < start:
+        raise ValueError("Role effective end precedes start.")
+    with _operation(session):
+        _lock_organization(session, organization_id)
+        now = capture_authorization_time(at)
+        _authorize(session, organization_id, actor_user_id, role, now)
+        membership = _membership(session, organization_id, target_membership_id, now)
+        existing = session.scalar(
+            select(models.OrganizationMembershipRole).where(
+                models.OrganizationMembershipRole.organization_id == organization_id,
+                models.OrganizationMembershipRole.organization_membership_id == membership.id,
+                models.OrganizationMembershipRole.role == role,
+                models.OrganizationMembershipRole.status == "active",
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+        if existing is not None:
+            # Inclusive end: only close a grant after its end has passed.
+            if existing.effective_end_at is None or effective_window_contains(
+                None, existing.effective_end_at, now
+            ):
+                raise ValueError("An active or scheduled role grant already exists.")
+            existing.status = "ended"
+            existing.ended_at = now
+            session.flush()
+            _audit(session, actor_user_id, membership, "role.ended",
+                   {"role": role, "status": "active"}, {"role": role, "status": "ended"})
+        grant = models.OrganizationMembershipRole(
+            organization_id=organization_id, organization_membership_id=membership.id,
+            role=role, status="active", effective_start_at=start, effective_end_at=end,
+            granted_at=now, granted_by_user_id=actor_user_id,
+        )
+        session.add(grant)
+        session.flush()
+        metadata = {"role": role, "status": "active"}
+        if start is not None:
+            metadata["effective_start_at"] = start
+        if end is not None:
+            metadata["effective_end_at"] = end
+        _audit(session, actor_user_id, membership, "role.granted", None, metadata)
+        return grant
+
+
+def revoke_organization_role(
+    session: Session, *, actor_user_id: int, organization_id: int,
+    role_grant_id: int, at: datetime | None = None,
+) -> models.OrganizationMembershipRole:
+    """Revoke without deleting history. The optional time is for trusted tests only.
+
+    Never accept the decision time from an untrusted API client.
+    """
+    with _operation(session):
+        _lock_organization(session, organization_id)
+        now = capture_authorization_time(at)
+        grant = session.scalar(
+            select(models.OrganizationMembershipRole).where(
+                models.OrganizationMembershipRole.organization_id == organization_id,
+                models.OrganizationMembershipRole.id == role_grant_id,
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+        if grant is None:
+            raise AuthorizationDenied("Role grant is outside the organization.")
+        _authorize(session, organization_id, actor_user_id, grant.role, now)
+        membership = _membership(session, organization_id, grant.organization_membership_id, now)
+        if grant.status != "active":
+            raise ValueError("Role grant is not active.")
+        if now < _stored_utc(grant.granted_at):
+            raise ValueError("Revocation cannot precede the grant.")
+        grant.status = "revoked"
+        grant.revoked_at = now
+        grant.revoked_by_user_id = actor_user_id
+        session.flush()
+        _audit(session, actor_user_id, membership, "role.revoked",
+               {"role": grant.role, "status": "active"},
+               {"role": grant.role, "status": "revoked"})
+        return grant
