@@ -113,7 +113,10 @@ def _normalize_metadata(event_type: str, data: Mapping[str, Any] | None) -> dict
     normalized: dict[str, Any] = {}
     for field, value in data.items():
         if field in {"effective_start_at", "effective_end_at"}:
-            normalized[field] = _normalize_timestamp(value, field)
+            normalized[field] = (
+                None if value is None and event_type == "membership.status_changed"
+                else _normalize_timestamp(value, field)
+            )
         elif field == "owner_membership_id":
             normalized[field] = _positive_id(value, field)
         elif field in {"can_view_private_coach_notes", "can_verify_performance_records"}:

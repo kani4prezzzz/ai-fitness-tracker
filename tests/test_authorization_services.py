@@ -897,3 +897,21 @@ def test_ownership_transfer_validates_new_owner_and_metadata_memberships(db_sess
     )
     assert event_row.target_user_id == new_owner.id
     assert event_row.target_membership_id == new_owner_membership.id
+
+
+def test_audit_null_timestamp_is_limited_to_membership_status_changes():
+    from services.authorization_audit import _normalize_metadata
+
+    assert _normalize_metadata("membership.status_changed", {
+        "effective_start_at": None, "effective_end_at": None
+    }) == {"effective_start_at": None, "effective_end_at": None}
+    for event, data in [
+        ("membership.created", {"effective_start_at": None}),
+        ("role.granted", {"effective_end_at": None}),
+        ("membership.status_changed", {"status": None}),
+        ("role.granted", {"role": None}),
+        ("membership.status_changed", {"effective_start_at": "invalid"}),
+        ("membership.status_changed", {"effective_end_at": datetime(2026, 1, 1)}),
+    ]:
+        with pytest.raises(AuditValidationError):
+            _normalize_metadata(event, data)
