@@ -30,6 +30,7 @@ AUDIT_EVENT_METADATA_ALLOWLIST: Mapping[str, frozenset[str]] = MappingProxyType(
         "role.revoked": frozenset({"role", "status"}),
         "role.ended": frozenset({"role", "status"}),
         "ownership.transferred": frozenset({"owner_membership_id"}),
+        "ownership.bootstrapped": frozenset({"owner_membership_id"}),
         "team_staff_assignment.created": frozenset(
             {
                 "status",
@@ -74,6 +75,7 @@ _REQUIRED_TARGETS: Mapping[str, frozenset[str]] = MappingProxyType(
         "role.revoked": frozenset({"membership", "user"}),
         "role.ended": frozenset({"membership", "user"}),
         "ownership.transferred": frozenset({"membership", "user"}),
+        "ownership.bootstrapped": frozenset({"membership", "user"}),
         "team_staff_assignment.created": frozenset({"membership", "user", "team"}),
         "team_staff_assignment.updated": frozenset({"membership", "user", "team"}),
         "team_staff_assignment.ended": frozenset({"membership", "user", "team"}),
@@ -154,6 +156,7 @@ def append_authorization_audit_event(
     target_team_id: int | None = None,
     before_data: Mapping[str, Any] | None = None,
     after_data: Mapping[str, Any] | None = None,
+    occurred_at: datetime | None = None,
 ) -> models.AuthorizationAuditEvent:
     """Validate and flush one event without committing the caller's transaction."""
     organization_id = _positive_id(organization_id, "organization_id")
@@ -232,6 +235,17 @@ def append_authorization_audit_event(
     normalized_before = _normalize_metadata(event_type, before_data)
     normalized_after = _normalize_metadata(event_type, after_data)
 
+    if occurred_at is not None:
+        if not isinstance(occurred_at, datetime) or occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise AuditValidationError("Audit time must be a timezone-aware datetime.")
+        occurred_at = occurred_at.astimezone(timezone.utc)
+
+    if event_type == "ownership.bootstrapped":
+        if normalized_before:
+            raise AuditValidationError("Bootstrap cannot have prior ownership metadata.")
+        if (normalized_after or {}).get("owner_membership_id") != target_membership_id:
+            raise AuditValidationError("Bootstrap owner metadata must match the target membership.")
+
     # Every owner membership ID in the transfer snapshot must resolve within
     # this organization. The post-transfer owner must match the event target.
     if event_type == "ownership.transferred":
@@ -271,6 +285,8 @@ def append_authorization_audit_event(
         before_data=normalized_before,
         after_data=normalized_after,
     )
+    if occurred_at is not None:
+        event.occurred_at = occurred_at
     session.add(event)
     session.flush()
     return event

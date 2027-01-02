@@ -915,3 +915,18 @@ def test_audit_null_timestamp_is_limited_to_membership_status_changes():
     ]:
         with pytest.raises(AuditValidationError):
             _normalize_metadata(event, data)
+
+
+def test_bootstrap_audit_requires_matching_owner_and_aware_time(db_session):
+    actor = add_user(db_session, "bootstrap-audit-actor")
+    target = add_user(db_session, "bootstrap-audit-target")
+    org = add_organization(db_session)
+    add_membership(db_session, actor, org)
+    member = add_membership(db_session, target, org)
+    args = dict(organization_id=org.id, actor_user_id=actor.id,
+                event_type="ownership.bootstrapped", target_user_id=target.id,
+                target_membership_id=member.id, after_data={"owner_membership_id": member.id})
+    with pytest.raises(AuditValidationError):
+        append_authorization_audit_event(db_session, **args, occurred_at=datetime(2026, 1, 1))
+    event = append_authorization_audit_event(db_session, **args, occurred_at=DECISION_TIME)
+    assert event.occurred_at == DECISION_TIME
