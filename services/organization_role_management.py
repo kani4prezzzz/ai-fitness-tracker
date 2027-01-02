@@ -84,9 +84,43 @@ def _lock_organization(session, organization_id):
     session.expire_all()
 
 
+def _organization_status(session, organization_id):
+    return session.scalar(select(models.Organization.status).where(
+        models.Organization.id == organization_id
+    ))
+
+
+def _require_setup_owner_management(
+    session: Session, *, organization_id: int, actor_user_id: int, at: datetime,
+) -> None:
+    """Check setup ownership for management operations after the organization lock."""
+    if _organization_status(session, organization_id) != "setup_pending":
+        raise AuthorizationDenied("Setup management is not available.")
+    _require_valid_owner(session, organization_id, at)
+    owner_user_id = session.scalar(
+        select(models.OrganizationMembership.user_id).join(
+            models.OrganizationMembershipRole,
+            (models.OrganizationMembershipRole.organization_id == models.OrganizationMembership.organization_id)
+            & (models.OrganizationMembershipRole.organization_membership_id == models.OrganizationMembership.id),
+        ).where(
+            models.OrganizationMembershipRole.organization_id == organization_id,
+            models.OrganizationMembershipRole.role == "owner",
+            models.OrganizationMembershipRole.status == "active",
+            models.OrganizationMembership.status == "active",
+        )
+    )
+    if owner_user_id is None or owner_user_id != actor_user_id:
+        raise AuthorizationDenied("Setup owner management is required.")
+
+
 def _authorize(session, organization_id, actor_user_id, role, at):
     if role == "owner" or role not in STANDARD_ROLES | {"administrator"}:
         raise AuthorizationDenied("This role cannot be managed by this operation.")
+    if _organization_status(session, organization_id) == "setup_pending":
+        _require_setup_owner_management(
+            session, organization_id=organization_id, actor_user_id=actor_user_id, at=at
+        )
+        return
     _require_valid_owner(session, organization_id, at)
     context = resolve_organization_context(
         session, user_id=actor_user_id, organization_id=organization_id, at=at
@@ -226,11 +260,17 @@ def change_organization_membership_status(
     with _operation(session):
         _lock_organization(session, organization_id)
         now = capture_authorization_time(at)
-        _require_valid_owner(session, organization_id, now)
-        context = resolve_organization_context(
-            session, user_id=actor_user_id, organization_id=organization_id, at=now
-        )
-        require_capability(context, Capability.ORGANIZATION_MEMBERSHIPS_MANAGE)
+        if _organization_status(session, organization_id) == "setup_pending":
+            _require_setup_owner_management(
+                session, organization_id=organization_id, actor_user_id=actor_user_id, at=now
+            )
+            context = None
+        else:
+            _require_valid_owner(session, organization_id, now)
+            context = resolve_organization_context(
+                session, user_id=actor_user_id, organization_id=organization_id, at=now
+            )
+            require_capability(context, Capability.ORGANIZATION_MEMBERSHIPS_MANAGE)
         membership = session.scalar(
             select(models.OrganizationMembership).where(
                 models.OrganizationMembership.organization_id == organization_id,
@@ -253,7 +293,7 @@ def change_organization_membership_status(
         ).all()
         if any(grant.role == "owner" for grant in grants):
             raise AuthorizationDenied("The owner's membership cannot be changed.")
-        if any(grant.role == "administrator" for grant in grants):
+        if context is not None and any(grant.role == "administrator" for grant in grants):
             require_capability(context, Capability.ORGANIZATION_ROLES_MANAGE_ELEVATED)
         assignments = session.scalars(
             select(models.TeamStaffAssignment).where(
